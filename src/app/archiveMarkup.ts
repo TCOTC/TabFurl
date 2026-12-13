@@ -68,8 +68,8 @@ function bookmarkRow(row: ArchiveNodeRow, ctx: MarkupContext, pickCls: string): 
       ? ''
       : '<span class="marker__rule" aria-hidden="true"></span>'
     return `
-      <li class="marker marker--${kind}${pickCls}" draggable="true" data-drop-row="separator"
-          ${boxAttrs} ${nodeAttr} data-drag-separator="${escapeHtml(bookmark.id)}">
+      <li class="marker marker--${kind}${pickCls}" data-drop-row="separator"
+          ${boxAttrs} ${nodeAttr}${isRenaming ? '' : ` draggable="true" data-drag-separator="${escapeHtml(bookmark.id)}"`}>
         ${
           kind === 'sep' ? VERT_LINE_ICON : rules
         }
@@ -136,10 +136,10 @@ function folderRow(row: ArchiveNodeRow, ctx: MarkupContext, pickCls: string): st
   const children = folder.children ?? []
   const bookmarkCount = openableBookmarks(children).length
   const folderCount = children.filter((child) => !child.url).length
-  const dragAttrs = ctx.canEdit
+  const isRenaming = ctx.renamingId === folder.id
+  const dragAttrs = ctx.canEdit && !isRenaming
     ? ` draggable="true" data-drag-folder="${escapeHtml(folder.id)}"`
     : ''
-  const isRenaming = ctx.renamingId === folder.id
   const expanded = row.expanded
 
   const title = isRenaming
