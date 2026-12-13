@@ -1013,7 +1013,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
    *
    * `index` 与 `writeInto` 同一个口径：给了就插到那一格（多个网址依次占位）。
    */
-  async function saveUrls(urls: readonly string[], parentId: string, index?: number): Promise<void> {
+  async function saveUrls(urls: readonly string[], titles: ReadonlyMap<string, string>, parentId: string, index?: number): Promise<void> {
     if (urls.length === 0) return
     flags.busy = true
     updateButtons()
@@ -1022,7 +1022,18 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
       const start = index === undefined ? undefined : await clampInsertIndex(parentId, index)
       const ids: string[] = []
       for (const [offset, url] of urls.entries()) {
-        ids.push((await createBookmark(parentId, url, url, start === undefined ? undefined : start + offset)).id)
+        let title = titles.get(url)
+        if (!title && /^https?:\/\//i.test(url)) {
+          // Chrome can supply only the URL. Query by host, then compare the full URL (including fragment).
+          try {
+            const {origin} = new URL(url)
+            const tabs = await chrome.tabs.query({url: origin + '/*'})
+            title = tabs.find((tab) => tab.url === url && tab.title)?.title
+          } catch {
+            // A title lookup must not prevent saving the original URL.
+          }
+        }
+        ids.push((await createBookmark(parentId, title || url, url, start === undefined ? undefined : start + offset)).id)
       }
       lastWrite = {folderIds: [], bookmarkIds: ids}
       setStatus(status, `已存下 ${ids.length} 个链接。`, 'ok')
@@ -1434,7 +1445,16 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
       const dest = destOf(target, archiveSpot)
       const children = payload ? childrenFor(payload, windowChildren) : []
       if (children.length > 0) await writeInto(dest.id, children, dest.index)
-      else if (urls.length > 0) await saveUrls(urls, dest.id, dest.index)
+      else if (urls.length > 0) {
+        const titles = new Map<string, string>()
+        const template = document.createElement('template')
+        template.innerHTML = event.dataTransfer.getData('text/html')
+        for (const link of template.content.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+          const title = link.textContent?.trim()
+          if (title && title !== link.href) titles.set(link.href, title)
+        }
+        await saveUrls(urls, titles, dest.id, dest.index)
+      }
       return
     }
 
