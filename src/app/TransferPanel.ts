@@ -916,13 +916,18 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   async function writeInto(
     parentId: string,
     children: readonly WindowChild[],
-    index?: number
+    index?: number,
+    clearDraggedSelection = false
   ): Promise<void> {
     if (children.length === 0) return
     flags.busy = true
     updateButtons()
     try {
       const result = await writeChildren(parentId, children, {index})
+      if (clearDraggedSelection) {
+        clearWindowPick()
+        syncWindowPicks()
+      }
       lastWrite = {folderIds: result.folderIds, bookmarkIds: result.bookmarkIds}
       // 新存下的分组展开给自己看，并滚进视野——追加到末尾时那一行往往在屏幕外
       //（插到中间时它就在鼠标底下，展开祖先仍可能把它挤出视口，所以这一步照旧）。
@@ -1445,7 +1450,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
       if (!target.isWritable()) return
       // 一次拖好几条：搬的是整批，落点解出「搬到哪一层、插到第几格」（见 `movePickedTo`）。
       if (payload?.kind === 'selection') {
-        await movePickedTo(target, payload.ids, archiveSpot)
+        await movePickedTo(sourcePane ?? target, target, payload.ids, archiveSpot)
         return
       }
       if (payload?.kind === 'bookmark' || payload?.kind === 'folder' || payload?.kind === 'separator') {
@@ -1463,8 +1468,12 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
       // 都没有 = 目标栏当前这一层（追加到末尾）。
       const dest = destOf(target, archiveSpot)
       const children = payload ? childrenFor(payload, windowChildren) : []
-      if (children.length > 0) await writeInto(dest.id, children, dest.index)
-      else if (urls.length > 0) {
+      if (children.length > 0) {
+        const group = payload?.kind === 'group' ? windowChildren[payload.index] : undefined
+        const selectedBatch = payload?.kind === 'tabs' ||
+          (payload?.kind === 'group' && group?.kind === 'group' && picks.has(groupPickKey(group, payload.index)))
+        await writeInto(dest.id, children, dest.index, selectedBatch)
+      } else if (urls.length > 0) {
         const titles = new Map<string, string>()
         const template = document.createElement('template')
         template.innerHTML = event.dataTransfer.getData('text/html')
@@ -1578,6 +1587,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
    * 追加那条路上「本来就在目标那一层的」、要搬进它自己里面的（会成环）、一条都搬不动时整件事直接不做。
    */
   async function movePickedTo(
+    source: ArchivePane,
     target: ArchivePane,
     ids: readonly string[],
     spot: ArchiveDrop | undefined
@@ -1589,7 +1599,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     const base = dest.index
     const destPath = new Set((await getNodePath(dest.id)).map((node) => node.id))
     const {ordered, here, cyclic} = planPickedMove(ids, dest.id, {
-      parentOf: (id) => target.parentOf(id),
+      parentOf: (id) => source.parentOf(id),
       destPath,
       atPosition: base !== undefined
     })
@@ -1623,6 +1633,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
           index = at < 0 ? undefined : at + 1
         }
       }
+      if (source !== target) source.clearPick()
       const notes: string[] = []
       if (here > 0) notes.push(`${here} 条本来就在这一层`)
       if (cyclic > 0) notes.push('文件夹不能搬进它自己里面')

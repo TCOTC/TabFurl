@@ -600,7 +600,10 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     renaming = undefined
     pendingDeleteId = undefined
     expandedIds.clear()
+    const hadSelection = picks.size > 0
     clearPick()
+    // 先撤掉本栏的高亮并更新操作按钮，不等新文件夹读取完毕。
+    if (hadSelection) applyPickChanged()
     viewFolderId = folderId
     // 从头看：上一次停在中途的位置对新的一层没有意义。
     archiveBox.scrollTop = 0
