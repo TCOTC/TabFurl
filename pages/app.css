@@ -880,3 +880,30 @@
   justify-content: flex-end;
   gap: var(--space-2);
 }
+
+.marker-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid GrayText;
+  border-radius: 6px;
+}
+.marker-menu:popover-open { display: grid; gap: 2px; }
+
+.drag-preview {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 1000;
+  pointer-events: none;
+  max-width: min(28rem, 85vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--bg-elevated);
+  box-shadow: 0 2px 8px #0003;
+}

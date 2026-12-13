@@ -1067,12 +1067,12 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
 
   // 两种记号各一个按钮，**不合并成一个再让用户去改**（外观完全不同，建完再转一次是多余的一步）。
   // 建完直接进改名状态：它的全部意义常常就在那个标题上。
-  async function createMarker(kind: SeparatorKind): Promise<void> {
+  async function createMarker(kind: SeparatorKind, parentId = viewFolderId, index?: number): Promise<void> {
     if (!canWrite() || flags.busy) return
     flags.busy = true
     updateButtons()
     try {
-      const created = await createBookmark(viewFolderId, '', separatorUrlOf(kind))
+      const created = await createBookmark(parentId, '', separatorUrlOf(kind), index)
       deps.rememberWrite({folderIds: [], bookmarkIds: [created.id]})
       renaming = {id: created.id, committed: false}
       await events.archiveChanged()
@@ -1085,6 +1085,37 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
       updateButtons()
     }
   }
+
+  archiveList.addEventListener('contextmenu', (event) => {
+    const target = event.target
+    if (!(target instanceof Element) || target.closest('input, textarea')) return
+    const row = target.closest<HTMLElement>('[data-node-id]')
+    const parentId = row?.dataset.parentId
+    if (!row || !parentId || !canWrite() || flags.busy) return
+    event.preventDefault()
+    const menu = document.createElement('div')
+    menu.className = 'marker-menu'
+    menu.setAttribute('popover', 'auto')
+    for (const after of [false, true]) {
+      for (const kind of ['gap', 'sep'] as const) {
+        const button = document.createElement('button')
+        button.textContent = (after ? '在下方插入' : '在上方插入') + SEPARATOR_LABELS[kind]
+        button.onclick = () => {
+          menu.hidePopover()
+          if (row.isConnected) void createMarker(kind, parentId, Number(row.dataset.siblingIndex) + Number(after))
+        }
+        menu.append(button)
+      }
+    }
+    document.body.append(menu)
+    menu.addEventListener('toggle', () => {
+      if (!menu.matches(':popover-open')) menu.remove()
+    })
+    menu.showPopover()
+    menu.style.left = Math.max(0, Math.min(event.clientX, innerWidth - menu.offsetWidth)) + 'px'
+    menu.style.top = Math.max(0, Math.min(event.clientY, innerHeight - menu.offsetHeight)) + 'px'
+    menu.querySelector('button')?.focus()
+  })
 
   newSeparatorButton.addEventListener('click', () => void createMarker('sep'))
   newGapButton.addEventListener('click', () => void createMarker('gap'))

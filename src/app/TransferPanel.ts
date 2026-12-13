@@ -1120,6 +1120,74 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     return {tabIds, groupKeys}
   }
 
+  // Chrome suppresses wheel input in a native drag. Keep Alt-drag native for
+  // exporting URLs; otherwise track the mouse and reuse the normal drop routing.
+  element.addEventListener('dragstart', (start) => {
+    if (!start.isTrusted || !dragging || start.altKey) return
+    const source = draggedElement(start)
+    if (!source) return
+    start.preventDefault()
+    const preview = document.createElement('div')
+    preview.className = 'drag-preview'
+    preview.setAttribute('aria-hidden', 'true')
+    const title = source.querySelector('.item__title, .marker__title')?.textContent?.trim()
+    const count = dragging.kind === 'selection' ? dragging.ids.length
+      : dragging.kind === 'tabs' ? dragging.tabIds.length : 1
+    const name = title || (source.matches('.marker--gap') ? '间隔'
+      : source.matches('.marker--sep') ? '分隔线' : '未命名条目')
+    preview.textContent = count > 1 ? name + '（共 ' + count + ' 项）' : name
+    document.body.append(preview)
+    const width = preview.offsetWidth
+    const height = preview.offsetHeight
+    function positionPreview(x: number, y: number): void {
+      preview.style.transform = `translate(${Math.min(x + 12, innerWidth - width)}px, ${y + height + 16 < innerHeight ? y + 16 : y - height - 8}px)`
+    }
+    positionPreview(start.clientX, start.clientY)
+    const listeners = new AbortController()
+    const options = {signal: listeners.signal, capture: true}
+    const dataTransfer = new DataTransfer()
+    let x = start.clientX
+    let y = start.clientY
+    function dispatch(type: string): boolean {
+      const target = document.elementFromPoint(x, y)
+      if (!target || !element.contains(target)) return false
+      return !target.dispatchEvent(new DragEvent(type, {
+        bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer
+      }))
+    }
+    function finish(): void {
+      preview.remove()
+      listeners.abort()
+      dragging = undefined
+      draggingPane = undefined
+      clearDropMarks()
+    }
+    window.addEventListener('mousemove', (event) => {
+      if (!(event.buttons & 1)) return finish()
+      x = event.clientX
+      y = event.clientY
+      positionPreview(x, y)
+      dispatch('dragover')
+    }, options)
+    window.addEventListener('scroll', () => dispatch('dragover'), options)
+    window.addEventListener('mouseup', (event) => {
+      x = event.clientX
+      y = event.clientY
+      if (dispatch('dragover')) dispatch('drop')
+      finish()
+      const suppress = (click: MouseEvent) => {
+        click.preventDefault()
+        click.stopImmediatePropagation()
+      }
+      window.addEventListener('click', suppress, {once: true, capture: true})
+      setTimeout(() => window.removeEventListener('click', suppress, true), 0)
+    }, options)
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') finish()
+    }, options)
+    window.addEventListener('blur', finish, {signal: listeners.signal})
+  })
+
   element.addEventListener('dragend', () => {
     dragging = undefined
     draggingPane = undefined
