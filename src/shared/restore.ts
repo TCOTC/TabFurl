@@ -16,8 +16,14 @@ export interface PlannedBookmark {
 }
 
 /**
- * 一个直接子级。`title` 非空 = 标签分组（对应子文件夹）；空串 = 「这些标签不建分组」的散装书签。
+ * 一个直接子级。`title` 非空 = 标签分组（对应子文件夹）；空串 = 散装书签。
  * 数组顺序即书签树顺序，也就是原来窗口里的顺序。
+ *
+ * **散装书签没有自己的名字**（标题只属于子文件夹）。建不建分组、叫什么名字由还原那边定：
+ * 不勾「打开不建分组」时，当前层的散装书签会收进一个**以当前层标题命名**的分组
+ *（见 `applyGroups`）——「来自哪一层」只有当前层说得出来。
+ * 判「是不是散装项」用 `folderId === undefined`，**不要用 `title === ''`**：
+ * 标题为空的子文件夹也是空串，但它不该被套上当前层的名字。
  */
 export interface PlannedItem {
   /** 分组对应的子文件夹 id；散装书签项没有它。 */
@@ -87,22 +93,32 @@ export function planRestore(folder: BookmarkNode): RestorePlan {
   return {items, skipped}
 }
 
-/** 剔除不还原的书签，并丢掉因此变空的分组。界面算枚数与还原本身走同一条路 → 口径不可能不一致。 */
+/**
+ * 剔除不还原的书签，并丢掉因此变空的分组。界面算枚数与还原本身走同一条路 → 口径不可能不一致。
+ *
+ * 还会把**因此挨到一起的两段散装书签并成一项**：中间的文件夹被勾掉之后，它们开出来就是连续的一段，
+ * 而散装项共用一个分组名 → 不合并会开出两个同名分组（各自还只有一枚标签）。
+ * `planRestore` 本来就把相邻的散装书签并成一项，这里补的是「剔除造成的相邻」。
+ */
 export function applyExclusions(
   plan: RestorePlan,
   excludeBookmarkIds: ReadonlySet<string> | undefined
 ): RestorePlan {
   if (!excludeBookmarkIds || excludeBookmarkIds.size === 0) return plan
 
-  return {
-    skipped: plan.skipped,
-    items: plan.items
-      .map((item) => ({
-        ...item,
-        bookmarks: item.bookmarks.filter((bookmark) => !excludeBookmarkIds.has(bookmark.id))
-      }))
-      .filter((item) => item.bookmarks.length > 0)
+  const items: PlannedItem[] = []
+  for (const item of plan.items) {
+    const bookmarks = item.bookmarks.filter((bookmark) => !excludeBookmarkIds.has(bookmark.id))
+    if (bookmarks.length === 0) continue
+    const previous = items.at(-1)
+    if (previous && previous.folderId === undefined && item.folderId === undefined) {
+      previous.bookmarks.push(...bookmarks)
+      continue
+    }
+    items.push({...item, bookmarks})
   }
+
+  return {skipped: plan.skipped, items}
 }
 
 /** 按计划打开标签，返回每项拿到的 tabId 与「保持加载的那一枚」（第一个标签 = 活动标签）。 */
@@ -252,27 +268,35 @@ function asNonEmptyTabIds(tabIds: readonly number[]): [number, ...number[]] {
   return tabIds as unknown as [number, ...number[]]
 }
 
-/** 建标签分组。`title` 为空的项是散装标签，本来就不该有分组。 */
+/**
+ * 建标签分组。子文件夹项用子文件夹的标题；**散装项（`folderId === undefined`）用当前层的标题**
+ * ——它们自己没有名字，而「这一批打哪儿来」只有当前层说得出来。
+ * 当前层也没有标题时（书签树的根）就不建，免得开出一个没名字的框。
+ */
 async function applyGroups(
   created: readonly {item: PlannedItem; tabIds: number[]}[],
-  windowId: number | undefined
+  windowId: number | undefined,
+  layerTitle: string
 ): Promise<number> {
   if (windowId === undefined) return 0
 
   let count = 0
   for (const {item, tabIds} of created) {
-    if (tabIds.length === 0 || !item.title) continue
+    if (tabIds.length === 0) continue
+    // 判 `folderId` 而不是 `title === ''`：标题为空的子文件夹不该被套上当前层的名字。
+    const title = item.folderId === undefined ? layerTitle : item.title
+    if (!title) continue
 
     try {
       const groupId = await chrome.tabs.group({
         tabIds: asNonEmptyTabIds(tabIds),
         createProperties: {windowId}
       })
-      await chrome.tabGroups.update(groupId, {title: item.title})
+      await chrome.tabGroups.update(groupId, {title})
       count++
     } catch (error) {
       // 分组失败不该让整次还原失败：标签已经打开了。
-      console.error('[tabfurl] 创建标签分组失败', item.title, error)
+      console.error('[tabfurl] 创建标签分组失败', title, error)
     }
   }
   return count
@@ -281,6 +305,7 @@ async function applyGroups(
 /**
  * 把一个文件夹还原成窗口，或只开标签页（`groupTabs: false`）。
  * 传 `excludeBookmarkIds` 时，被勾掉的书签不打开，因此变空的分组也不创建。
+ * 「建分组」时，子文件夹各自建同名分组，**当前层的散装书签**则收进一个以当前层标题命名的分组。
  */
 export async function restoreFolder(
   folderId: string,
@@ -297,7 +322,7 @@ export async function restoreFolder(
   const {created, opened, keepLoadedTabId} = await openTabs(plan.items, options.target)
   const groups = options.groupTabs === false
     ? 0
-    : await applyGroups(created, await currentWindowId(created))
+    : await applyGroups(created, await currentWindowId(created), folder.title)
 
   // 舍弃放在最后：分组、窗口都建好了，标签的位置与归属都已固定，此时卸载最安全。
   const discarded = await discardCommittedTabs(created.flatMap((item) => item.tabIds), {

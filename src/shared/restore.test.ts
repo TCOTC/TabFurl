@@ -79,8 +79,8 @@ test('每条书签都带 id，界面才能把勾选映射回具体标签', () =>
   )
 })
 
-test('散装书签的 title 是空串，表示这些标签不建分组', () => {
-  const loose = planRestore(session()).items.filter((item) => item.title === '')
+test('散装书签的 title 是空串（它们没有自己的名字，还原时用当前层的标题）', () => {
+  const loose = planRestore(session()).items.filter((item) => item.folderId === undefined)
 
   assert.equal(loose.length, 2)
   assert.deepEqual(
@@ -210,9 +210,9 @@ test('applyExclusions 只剔除被勾掉的书签，其余原样保留', () => {
 test('整组被勾掉时该项消失，而不是留下一个空分组', () => {
   const trimmed = applyExclusions(planRestore(session()), new Set(['b1', 'b4']))
 
+  // 中间那个分组被勾掉之后，两段散装书签真的相邻了 → 并成一项（否则会开出两个同名分组）。
   assert.deepEqual(shape(trimmed), [
-    {title: '', urls: ['https://loose.com']},
-    {title: '', urls: ['https://tail.com']}
+    {title: '', urls: ['https://loose.com', 'https://tail.com']}
   ])
 })
 
@@ -256,6 +256,8 @@ function stubChrome(
   discarded: number[]
   created: {url: string; active: boolean}[]
   grouped: number[][]
+  /** 每次 `tabGroups.update` 给的标题，与 `grouped` 一一对应。 */
+  groupTitles: string[]
   gets: number
 } {
   const committedAfter = options.commitAfterPolls ?? 1
@@ -264,6 +266,7 @@ function stubChrome(
   const discarded: number[] = []
   const created: {url: string; active: boolean}[] = []
   const grouped: number[][] = []
+  const groupTitles: string[] = []
   let seq = 0
   let gets = 0
 
@@ -315,10 +318,15 @@ function stubChrome(
         return {id: tabId, discarded: true}
       }
     },
-    tabGroups: {update: async () => ({})}
+    tabGroups: {
+      update: async (_groupId: number, props: {title?: string}) => {
+        groupTitles.push(props.title ?? '')
+        return {}
+      }
+    }
   }
 
-  return {discarded, created, grouped, get gets() { return gets }}
+  return {discarded, created, grouped, groupTitles, get gets() { return gets }}
 }
 
 const threeTabs = (): BookmarkNode =>
@@ -365,8 +373,9 @@ test('舍弃发生在建分组之后，且不影响分组内容', async () => {
 
   const result = await restoreFolder('s', {target: 'newWindow'})
 
-  assert.equal(result.groups, 1)
-  assert.deepEqual(spy.grouped, [[1, 2]], '分组里应当是本组的两枚标签')
+  assert.equal(result.groups, 2)
+  assert.deepEqual(spy.grouped, [[1, 2], [3]], '子文件夹一组，散装的那一枚收进当前层的分组')
+  assert.deepEqual(spy.groupTitles, ['工作', '会话'])
   assert.deepEqual(spy.discarded, [2, 3], '组内的第二枚也要舍弃')
 })
 
@@ -429,8 +438,75 @@ test('分组内的分隔线不占分组名额，也不会被打开', async () =>
   const result = await restoreFolder('s', {target: 'newWindow'})
 
   assert.equal(result.opened, 2)
+  assert.equal(result.groups, 2)
+  assert.deepEqual(spy.grouped, [[1], [2]], '分组里只应有那一枚真标签')
+  assert.deepEqual(spy.groupTitles, ['工作', '会话'], '散装的那一枚收进以当前层名字命名的分组')
+})
+
+test('当前层的散装书签收进一个以当前层标题命名的分组', async () => {
+  const spy = stubChrome(
+    folder('s', '常用', [link('b1', 'https://a.com'), link('b2', 'https://b.com')])
+  )
+
+  const result = await restoreFolder('s', {target: 'newWindow'})
+
+  assert.equal(result.opened, 2)
   assert.equal(result.groups, 1)
-  assert.deepEqual(spy.grouped, [[1]], '分组里只应有那一枚真标签')
+  assert.deepEqual(spy.grouped, [[1, 2]], '两枚散装书签属于同一个分组')
+  assert.deepEqual(spy.groupTitles, ['常用'])
+})
+
+test('勾了「打开不建分组」时散装书签仍是未分组标签', async () => {
+  const spy = stubChrome(
+    folder('s', '常用', [folder('g1', '工作', [link('b1', 'https://a.com')]), link('b2', 'https://b.com')])
+  )
+
+  const result = await restoreFolder('s', {target: 'newWindow', groupTabs: false})
+
+  assert.equal(result.opened, 2)
+  assert.equal(result.groups, 0)
+  assert.deepEqual(spy.grouped, [], '一次分组都不该建')
+})
+
+test('剔除掉中间的分组之后，两段散装书签合并成一个分组', async () => {
+  const spy = stubChrome(
+    folder('s', '常用', [
+      link('b1', 'https://a.com'),
+      folder('g1', '工作', [link('b2', 'https://b.com')]),
+      link('b3', 'https://c.com')
+    ])
+  )
+
+  const result = await restoreFolder('s', {
+    target: 'newWindow',
+    excludeBookmarkIds: new Set(['b2'])
+  })
+
+  assert.equal(result.opened, 2)
+  assert.equal(result.groups, 1, '两段散装书签现在连续，应当只有一个分组')
+  assert.deepEqual(spy.grouped, [[1, 2]])
+  assert.deepEqual(spy.groupTitles, ['常用'])
+})
+
+test('标题为空的子文件夹不会被套上当前层的名字', async () => {
+  const spy = stubChrome(
+    folder('s', '常用', [folder('g1', '', [link('b1', 'https://a.com')])])
+  )
+
+  const result = await restoreFolder('s', {target: 'newWindow'})
+
+  assert.equal(result.groups, 0, '没有名字可给，就不建一个没名字的框')
+  assert.deepEqual(spy.grouped, [])
+})
+
+test('当前层自己也没有标题时（书签树的根）不建分组', async () => {
+  const spy = stubChrome(folder('0', '', [link('b1', 'https://a.com'), link('b2', 'https://b.com')]))
+
+  const result = await restoreFolder('0', {target: 'newWindow'})
+
+  assert.equal(result.opened, 2)
+  assert.equal(result.groups, 0)
+  assert.deepEqual(spy.grouped, [])
 })
 
 test('整个存档只有分隔线时，还原不开任何标签也不报错', async () => {
