@@ -843,7 +843,7 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
 
     const confirmButton = target.closest<HTMLButtonElement>('[data-confirm-delete]')
     if (confirmButton?.dataset.confirmDelete) {
-      void confirmDelete(confirmButton.dataset.confirmDelete)
+      void confirmDelete([confirmButton.dataset.confirmDelete])
       return
     }
     const deleteButton = target.closest<HTMLButtonElement>('[data-delete]')
@@ -1017,17 +1017,22 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     }
   }
 
-  async function confirmDelete(id: string): Promise<void> {
-    if (flags.busy) return
+  async function confirmDelete(ids: readonly string[]): Promise<void> {
+    if (flags.busy || !canWrite()) return
     // 只立 `busy`（防重入）而**不置灰按钮**：删一条几乎是瞬时的，置灰 → 恢复会让一排按钮闪一下。
     flags.busy = true
     pendingDeleteId = undefined
+    let removed = 0
     try {
-      await removeSubTree(id)
+      for (const id of ids) {
+        await removeSubTree(id)
+        removed++
+      }
       // 删的是当前层里的子项，所以视图本身不用动——删掉之后再刷新自然少一行。
-      setStatus(status, '已删除。', 'ok')
+      setStatus(status, ids.length === 1 ? '已删除。' : `已删除 ${removed} 项。`, 'ok')
     } catch (error) {
-      setStatus(status, `删除失败：${errorText(error)}`, 'error')
+      const progress = removed ? `已删除 ${removed} / ${ids.length} 项；` : ''
+      setStatus(status, `${progress}删除失败：${errorText(error)}`, 'error')
     } finally {
       flags.busy = false
       await events.archiveChanged()
@@ -1114,6 +1119,26 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
         }
         menu.append(button)
       }
+    }
+    const nodeId = row.dataset.nodeId
+    if (nodeId && row.querySelector('[data-delete]')) {
+      const ids = row.classList.contains('is-picked') ? pickedTopLevel() : [nodeId]
+      const button = document.createElement('button')
+      button.textContent = ids.length > 1 ? `删除所选 ${ids.length} 项` : '删除'
+      button.onclick = () => {
+        const confirm = document.createElement('button')
+        confirm.textContent = ids.length > 1 ? `确认删除 ${ids.length} 项` : '确认删除'
+        confirm.onclick = () => {
+          menu.hidePopover()
+          if (row.isConnected) void confirmDelete(ids)
+        }
+        const cancel = document.createElement('button')
+        cancel.textContent = '取消'
+        cancel.onclick = () => menu.hidePopover()
+        menu.replaceChildren(confirm, cancel)
+        cancel.focus()
+      }
+      menu.append(button)
     }
     document.body.append(menu)
     menu.addEventListener('toggle', () => {
