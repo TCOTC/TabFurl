@@ -12,6 +12,8 @@ import {loadSettings} from '../shared/settings'
 import type {RestoreOptions, TabSnapshot, WindowSnapshot} from '../shared/types'
 import {
   createPanelElement,
+  appendDeleteAction,
+  showRowMenu,
   errorText,
   markEndDrop,
   q,
@@ -1744,6 +1746,27 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   // ———————————————— 点选 ————————————————
 
 
+  windowList.addEventListener('contextmenu', (event) => {
+    const line = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-pick-line]') : null
+    const key = line?.dataset.pickLine
+    if (!line || !key || flags.busy) return
+    const rows = picks.within(key)
+      ? windowPickLines().filter(row => picks.has(row.dataset.pickLine ?? ''))
+      : [line]
+    const targets: CloseTarget[] = []
+    for (const row of rows) {
+      const close = row.querySelector<HTMLElement>('[data-close], [data-confirm-close]')?.dataset
+      const closeKey = close?.close ?? close?.confirmClose
+      if (!closeKey) return
+      targets.push(parseCloseKey(closeKey))
+    }
+    if (!targets.length) return
+    event.preventDefault()
+    const menu = document.createElement('div')
+    appendDeleteAction(menu, targets.length, () => void closeTargets(targets))
+    showRowMenu(menu, event)
+  })
+
   windowList.addEventListener('click', (event) => {
     const target = event.target as HTMLElement
     const loadButton = target.closest<HTMLButtonElement>('[data-load-tab]')
@@ -1764,7 +1787,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     }
     const confirmClose = target.closest<HTMLButtonElement>('[data-confirm-close]')
     if (confirmClose?.dataset.confirmClose !== undefined) {
-      void closeTarget(parseCloseKey(confirmClose.dataset.confirmClose))
+      void closeTargets([parseCloseKey(confirmClose.dataset.confirmClose)])
       return
     }
     if (target.closest('[data-cancel-close]')) {
@@ -1857,49 +1880,32 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
    * 关闭之后**不等去抖就立刻重读窗口**：`onRemoved` 那条路要 120ms，那段时间里那行还留在屏幕上、
    * 且停在新出现的「确认关闭」状态上——看着就像「点了没反应」。
    */
-  async function closeTarget(target: CloseTarget): Promise<void> {
+  async function closeTargets(targets: CloseTarget[]): Promise<void> {
     if (flags.busy) return
-    const isGroup = target.kind === 'group'
-    let tabIds: number[] = []
-    if (target.kind === 'tab') {
-      tabIds = [target.tabId]
-    } else {
-      // 按 **groupId** 要名单，不按列表下标：确认态跨越两次点击，下标可能已经滑到别的分组上。
-      try {
-        tabIds = await allTabIdsInGroup(target.groupId)
-      } catch (error) {
-        pendingClose = undefined
-        renderWindow()
-        setStatus(status, `关闭失败：${errorText(error)}`, 'error')
-        return
-      }
-    }
-    if (tabIds.length === 0) {
-      pendingClose = undefined
-      renderWindow()
-      return
-    }
-
-    // 不置灰按钮：关闭几乎是瞬时的，而「置灰 → 恢复」会让一整排按钮闪一下；`busy` 只当防重入的闩。
     flags.busy = true
     pendingClose = undefined
-    // 上面挡掉了空数组，而 `ungroup` 的签名要求「至少一个 id」→ 这里可以安全断言一次。
-    const ids = tabIds as [number, ...number[]]
-    // 走到哪一步了：解散成功而关闭失败时要说清，否则用户看到「关闭失败」会以为什么都没发生。
     let ungrouped = false
     try {
-      if (isGroup) {
-        await chrome.tabs.ungroup(ids)
+      const grouped = new Set<number>()
+      const tabs = new Set<number>()
+      for (const target of targets) {
+        if (target.kind === 'tab') tabs.add(target.tabId)
+        else for (const id of await allTabIdsInGroup(target.groupId)) grouped.add(id)
+      }
+      if (grouped.size) {
+        await chrome.tabs.ungroup(tabIdArg([...grouped]))
         ungrouped = true
       }
+      const ids = [...new Set([...tabs, ...grouped])]
+      if (!ids.length) return
       await chrome.tabs.remove(ids)
       // 从选中集里剔掉：虽然 `refreshWindowOnly()` 也会剪（那一刻它们已经不在窗口里了），
       // 但这里先剔一次，这一行的话更直白。
-      for (const tabId of tabIds) picks.delete(tabPickKey(tabId))
+      for (const tabId of ids) picks.delete(tabPickKey(tabId))
       // 报**真实枚数**：它可能比界面上看到的多（内部页面不在列表里），
       // 说「已关闭 5 枚」比说「已关闭 4 枚」诚实，也让用户明白分组为什么没了。
-      const what = tabIds.length === 1 ? '1 枚标签页' : `${tabIds.length} 枚标签页`
-      setStatus(status, isGroup ? `已解散分组，并关闭了 ${what}。` : `已关闭 ${what}。`, 'ok')
+      const what = ids.length === 1 ? '1 枚标签页' : `${ids.length} 枚标签页`
+      setStatus(status, ungrouped ? `已解散分组，并关闭了 ${what}。` : `已关闭 ${what}。`, 'ok')
     } catch (error) {
       setStatus(
         status,

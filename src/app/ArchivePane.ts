@@ -32,6 +32,8 @@ import {
   type SeparatorKind
 } from '../shared/urls'
 import {
+  appendDeleteAction,
+  showRowMenu,
   errorText,
   q,
   setStatus,
@@ -1106,8 +1108,6 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     if (!row || !parentId || !canWrite() || flags.busy) return
     event.preventDefault()
     const menu = document.createElement('div')
-    menu.className = 'marker-menu'
-    menu.setAttribute('popover', 'auto')
     for (const after of [false, true]) {
       const position = after ? '在下方' : '在上方'
       for (const kind of ['folder', 'gap', 'sep'] as const) {
@@ -1126,31 +1126,11 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     const nodeId = row.dataset.nodeId
     if (nodeId && row.querySelector('[data-delete]')) {
       const ids = row.classList.contains('is-picked') ? pickedTopLevel() : [nodeId]
-      const button = document.createElement('button')
-      button.textContent = ids.length > 1 ? `删除所选 ${ids.length} 项` : '删除'
-      button.onclick = () => {
-        const confirm = document.createElement('button')
-        confirm.textContent = ids.length > 1 ? `确认删除 ${ids.length} 项` : '确认删除'
-        confirm.onclick = () => {
-          menu.hidePopover()
-          if (row.isConnected) void confirmDelete(ids)
-        }
-        const cancel = document.createElement('button')
-        cancel.textContent = '取消'
-        cancel.onclick = () => menu.hidePopover()
-        menu.replaceChildren(confirm, cancel)
-        cancel.focus()
-      }
-      menu.append(button)
+      appendDeleteAction(menu, ids.length, () => {
+        if (row.isConnected) void confirmDelete(ids)
+      })
     }
-    document.body.append(menu)
-    menu.addEventListener('toggle', () => {
-      if (!menu.matches(':popover-open')) menu.remove()
-    })
-    menu.showPopover()
-    menu.style.left = Math.max(0, Math.min(event.clientX, innerWidth - menu.offsetWidth)) + 'px'
-    menu.style.top = Math.max(0, Math.min(event.clientY, innerHeight - menu.offsetHeight)) + 'px'
-    menu.querySelector('button')?.focus()
+    showRowMenu(menu, event)
   })
 
   newSeparatorButton.addEventListener('click', () => void createMarker('sep'))

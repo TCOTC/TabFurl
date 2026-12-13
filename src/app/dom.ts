@@ -130,4 +130,34 @@ export function markEndDrop(list: HTMLElement, pane: HTMLElement): void {
   else pane.classList.add('is-drop-active')
 }
 
+export function appendDeleteAction(menu: HTMLElement, count: number, onConfirm: () => void): void {
+  const button = document.createElement('button')
+  button.textContent = count > 1 ? `删除所选 ${count} 项` : '删除'
+  button.onclick = () => {
+    const confirm = document.createElement('button')
+    confirm.textContent = count > 1 ? `确认删除 ${count} 项` : '确认删除'
+    confirm.onclick = () => {
+      menu.hidePopover()
+      onConfirm()
+    }
+    const cancel = document.createElement('button')
+    cancel.textContent = '取消'
+    cancel.onclick = () => menu.hidePopover()
+    menu.replaceChildren(confirm, cancel)
+    cancel.focus()
+  }
+  menu.append(button)
+}
 
+export function showRowMenu(menu: HTMLElement, event: MouseEvent): void {
+  menu.className = 'marker-menu'
+  menu.setAttribute('popover', 'auto')
+  document.body.append(menu)
+  menu.addEventListener('toggle', () => {
+    if (!menu.matches(':popover-open')) menu.remove()
+  })
+  menu.showPopover()
+  menu.style.left = Math.max(0, Math.min(event.clientX, innerWidth - menu.offsetWidth)) + 'px'
+  menu.style.top = Math.max(0, Math.min(event.clientY, innerHeight - menu.offsetHeight)) + 'px'
+  menu.querySelector('button')?.focus()
+}
