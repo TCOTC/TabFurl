@@ -1199,6 +1199,15 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     window.addEventListener('blur', finish, {signal: listeners.signal})
   })
 
+  // 外部拖动的 dragend 发给来源页。取消时目标列表收到 dragleave，没有下一个落点。
+  element.addEventListener('dragleave', (event) => {
+    if (dragging) return
+    const pane = (event.target as Element).closest('[data-drop-pane]')
+    if (pane && !(event.relatedTarget instanceof Node && pane.contains(event.relatedTarget))) {
+      clearDropMarks()
+    }
+  })
+
   element.addEventListener('dragend', () => {
     dragging = undefined
     draggingPane = undefined
@@ -1308,6 +1317,16 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     const externalUrls = Array.from(event.dataTransfer.types).includes('text/uri-list')
     if (!dragging && !externalUrls) return
     if (target && !target.isWritable()) return
+
+    // 外部原生拖动收不到滚轮事件；借持续派发的 dragover 滚动指针所在的列表。
+    if (!dragging && pane.scrollHeight > pane.clientHeight) {
+      const bounds = pane.getBoundingClientRect()
+      const edge = Math.min(48, bounds.height / 4)
+      const fromTop = event.clientY - bounds.top
+      const fromBottom = bounds.bottom - event.clientY
+      if (fromTop < edge) pane.scrollTop -= edge - fromTop
+      else if (fromBottom < edge) pane.scrollTop += edge - fromBottom
+    }
 
     const fromWindow =
       dragging?.kind === 'tab' || dragging?.kind === 'group' || dragging?.kind === 'tabs'
