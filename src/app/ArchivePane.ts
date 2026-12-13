@@ -1045,25 +1045,27 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     }
   })
 
-  newFolderButton.addEventListener('click', async () => {
+  newFolderButton.addEventListener('click', () => void newFolder())
+
+  async function newFolder(parentId = viewFolderId, index?: number): Promise<void> {
     if (!canWrite() || flags.busy) return
     flags.busy = true
     updateButtons()
     try {
-      const name = await nextFolderName(viewFolderId)
-      const created = await createFolder(viewFolderId, name)
+      const name = await nextFolderName(parentId)
+      const created = await createFolder(parentId, name, index)
       // 建完直接进入改名状态：空文件夹只有名字可改，先让用户把名字定下来。
       renaming = {id: created.id, committed: false}
       await events.archiveChanged()
       await refresh()
-      focusRenameInput()
+      focusRenameInput(true)
     } catch (error) {
       setStatus(status, `新建失败：${errorText(error)}`, 'error')
     } finally {
       flags.busy = false
       updateButtons()
     }
-  })
+  }
 
   // 两种记号各一个按钮，**不合并成一个再让用户去改**（外观完全不同，建完再转一次是多余的一步）。
   // 建完直接进改名状态：它的全部意义常常就在那个标题上。
@@ -1097,12 +1099,16 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     menu.className = 'marker-menu'
     menu.setAttribute('popover', 'auto')
     for (const after of [false, true]) {
-      for (const kind of ['gap', 'sep'] as const) {
+      const position = after ? '在下方' : '在上方'
+      for (const kind of ['folder', 'gap', 'sep'] as const) {
         const button = document.createElement('button')
-        button.textContent = (after ? '在下方插入' : '在上方插入') + SEPARATOR_LABELS[kind]
+        button.textContent = position + (kind === 'folder' ? '新建文件夹' : '插入' + SEPARATOR_LABELS[kind])
         button.onclick = () => {
           menu.hidePopover()
-          if (row.isConnected) void createMarker(kind, parentId, Number(row.dataset.siblingIndex) + Number(after))
+          if (!row.isConnected) return
+          const index = Number(row.dataset.siblingIndex) + Number(after)
+          if (kind === 'folder') void newFolder(parentId, index)
+          else void createMarker(kind, parentId, index)
         }
         menu.append(button)
       }
@@ -1159,8 +1165,8 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
    * 接过刚出现的重命名输入框，并把选区定下来。
    *
    * 两种入口的意图不同，所以选区也不同：
-   * - **点「改名」**（`selectAll`）：改的是用户自己写的名字，多半要整段换掉 → **全选**。
-   * - **新建之后**：默认名是时间戳，用户十有八九要在前面加自己的名字 → 插入点放**最前面**。
+   * - 新建文件夹或点「改名」：全选标题，直接打字即可替换。
+   * - 新建记号：插入点放在最前面。
    *
    * `focus()` 只给焦点，插入点落在内容末尾，而浏览器是否顺手全选并不一致，
    * 所以两种情况都自己显式设定选区，不指望默认行为。
