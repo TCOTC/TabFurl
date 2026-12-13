@@ -312,7 +312,7 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
      *
      * 虚拟滚动下比「一个框」简单：不管视口裁剪，渲染哪几行就画哪几行的边。
      */
-    const top = new Set(pickedTopLevel())
+    const top = picks.snapshot()
     const boxCache = new Map<number, boolean>()
     const inBoxAt = (index: number): boolean => {
       if (index < 0 || index >= archiveRows.length) return false
@@ -452,7 +452,9 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
    * 绘制（否则嵌套框一个套一个）与拖拽（否则同一棵子树搬两次）都要它。
    */
   function pickedTopLevel(): string[] {
-    return [...picks.ids()]
+    if (picks.size < 2) return [...picks.ids()]
+    // indexTree visits siblings in bookmark order, including collapsed descendants.
+    return Array.from(nodeIndex.keys()).filter((id) => picks.has(id))
   }
 
   /**
