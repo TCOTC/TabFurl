@@ -432,10 +432,10 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
 
   /** 上一次采到的窗口快照（**完整**的一份：`planWindowChildren` 的输入）。 */
   let windowSnapshot: WindowSnapshot | undefined
-  /** 界面上那一份子级（已过滤掉浏览器内部页面）。 */
+  /** 界面上那一份子级（保留所有有 URL 的标签，包括浏览器内部页面）。 */
   let windowChildren: WindowChild[] = []
   /**
-   * 窗口里**真实**的标签数——含被过滤掉的内部页面（`snapshotCurrentWindow` 把它们计进 `skipped`）。
+   * 窗口里**真实**的标签数——加上暂时没有 URL、因此尚未进入快照的标签。
    * 拖拽要用它：`tabs.move` 的 index 是「移动之后」的位置，末尾那一格是「真实总数 - 1」。
    */
   let windowTotalTabs = 0
@@ -1502,8 +1502,22 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
       return
     }
     if (urls.length > 0) {
-      for (const url of urls) await chrome.tabs.create({url, active: false})
-      setStatus(status, `已打开 ${urls.length} 个链接。`, 'ok')
+      let opened = 0
+      for (const url of urls) {
+        try {
+          await chrome.tabs.create({url, active: false})
+          opened++
+        } catch (error) {
+          console.warn('[tabfurl] 拖入链接打开失败', url, error)
+        }
+      }
+      setStatus(
+        status,
+        opened === urls.length
+          ? `已打开 ${opened} 个链接。`
+          : `已打开 ${opened} 个链接，另有 ${urls.length - opened} 个被浏览器拒绝。`,
+        opened > 0 ? 'ok' : 'error'
+      )
     }
   })
 
@@ -1518,8 +1532,8 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     const tabs = windowTabsFor(payload, windowChildren)
     if (tabs.length === 0) return
 
-    // 搬一个**分组**时要连**内部页面**一起搬：界面那一份把它们滤掉了（它们存不成书签），
-    // 只搬看得见的那几枚会把分组拆成两半。与「关闭分组」同理：存时跳过对，搬 / 关时跳过错。
+    // 搬一个**分组**时要连**内部页面**一起搬：即使某些标签暂时未进入界面快照，
+    // 也不能只搬看得见的几枚，否则会把分组拆成两半。与「关闭分组」同理，按 groupId 取整组。
     const groupId = payload.kind === 'group' ? tabs[0]?.groupId : undefined
     const members = (
       groupId === undefined
@@ -1721,9 +1735,15 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     setStatus(status, '正在打开…', 'ok')
     try {
       const tabIds: number[] = []
+      let failed = 0
       for (const [offset, item] of items.entries()) {
-        const tab = await chrome.tabs.create({url: item.url, index: startAt + offset, active: false})
-        if (tab.id !== undefined) tabIds.push(tab.id)
+        try {
+          const tab = await chrome.tabs.create({url: item.url, index: startAt + offset, active: false})
+          if (tab.id !== undefined) tabIds.push(tab.id)
+        } catch (error) {
+          failed++
+          console.warn('[tabfurl] 收藏夹条目打开失败', item.url, error)
+        }
       }
 
       // 文件夹开的标签收进一个同名分组；单条书签就让它当散装标签。
@@ -1734,7 +1754,13 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
       }
 
       await discardCommittedTabs(tabIds, {keepLoadedTabId: tabIds[0]})
-      setStatus(status, `已打开 ${tabIds.length} 个标签页。`, 'ok')
+      setStatus(
+        status,
+        failed === 0
+          ? `已打开 ${tabIds.length} 个标签页。`
+          : `已打开 ${tabIds.length} 个标签页，另有 ${failed} 个被浏览器拒绝。`,
+        tabIds.length > 0 ? 'ok' : 'error'
+      )
     } catch (error) {
       setStatus(status, `打开失败：${errorText(error)}`, 'error')
     } finally {
@@ -1862,8 +1888,8 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   /**
    * 一个分组里**全部**的标签 id。
    *
-   * 不能用界面上那个分组桶：`snapshotCurrentWindow()` 会跳过**浏览器内部页面**（存不成书签）。
-   * 存的时候跳过是对的，**关的时候跳就不对了**——关掉一个装着 `chrome://newtab` 的分组之后，
+   * 不能用界面上那个分组桶：快照可能暂时缺少尚未提交 URL 的标签，且分组关闭必须以浏览器返回的完整成员为准。
+   * 保存时暂时没有 URL 的标签会等待下一次刷新，**关的时候跳过就不对了**——关掉一个装着 `chrome://newtab` 的分组之后，
    * 那一枚活了下来，**分组也跟着活了下来**（还剩一枚就不会消失）→ 用户看到「关了，分组还在」。
    */
   async function allTabIdsInGroup(groupId: number): Promise<number[]> {

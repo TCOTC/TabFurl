@@ -146,8 +146,8 @@ test('snapshotCurrentWindow 按 groupId 分桶，不按标题合并', async () =
   assert.equal(snapshot.groups.length, 2, '同名不同 groupId 必须是两个桶')
   assert.equal(at(snapshot.groups, 0).color, 'blue')
   assert.equal(at(snapshot.groups, 1).color, 'red')
-  assert.equal(snapshot.ungrouped.length, 1)
-  assert.equal(snapshot.skipped, 1)
+  assert.equal(snapshot.ungrouped.length, 2)
+  assert.equal(snapshot.skipped, 0)
 })
 
 test('加载状态与活动标记被带进快照；status 缺失时算作已加载', async () => {
@@ -179,14 +179,17 @@ test('分组元数据取不到时退化为空标题，不抛错', async () => {
   assert.equal(at(snapshot.groups, 0).color, undefined)
 })
 
-test('内部页面在快照阶段就被过滤，写不进去', async () => {
+test('内部页面也保留在窗口快照中，保存侧不因扩展打不开而过滤', async () => {
   stubChrome([plainTab(1, 'chrome://newtab'), plainTab(2, 'edge://settings')])
 
   const snapshot = await snapshotCurrentWindow()
 
   assert.equal(snapshot.groups.length, 0)
-  assert.equal(snapshot.ungrouped.length, 0)
-  assert.equal(snapshot.skipped, 2)
+  assert.deepEqual(snapshot.ungrouped.map((tab) => tab.url), [
+    'chrome://newtab',
+    'edge://settings'
+  ])
+  assert.equal(snapshot.skipped, 0)
 })
 
 test('窗口内没有分组时，子级就是一列散装标签，顺序即窗口顺序', async () => {

@@ -8,7 +8,6 @@ import type {
   TabStatus,
   WindowSnapshot
 } from './types'
-import {isInternalUrl} from './urls'
 
 const GROUP_COLORS: readonly TabGroupColor[] = [
   'grey',
@@ -37,7 +36,7 @@ interface GroupMeta {
   color?: TabGroupColor
 }
 
-/** 读取当前窗口的标签页并按分组聚合，内部页面会被过滤掉。 */
+/** 读取当前窗口的标签页并按分组聚合。能显示的标签都保留，是否能打开由还原侧另行判断。 */
 export async function snapshotCurrentWindow(): Promise<WindowSnapshot> {
   const tabs = await chrome.tabs.query({currentWindow: true})
 
@@ -63,11 +62,12 @@ export async function snapshotCurrentWindow(): Promise<WindowSnapshot> {
   let skipped = 0
 
   for (const tab of tabs) {
-    if (isInternalUrl(tab.url)) {
+    // 导航尚未提交时 url 可能为空；这类标签暂时无法写成书签，等 tabs.onUpdated
+    // 触发下一次快照后再补进来。浏览器内部页面只要有 URL 就保留，它们可以手动收藏。
+    if (!tab.url) {
       skipped++
       continue
     }
-
     const snapshot: TabSnapshot = {
       // MV3 下 query 回来的标签一定有 id（与下面 url 的断言同理）：界面里勾选它靠这个值。
       tabId: tab.id as number,
@@ -217,7 +217,7 @@ export function mergeSaveResults(results: readonly SaveResult[]): SaveResult {
   )
 }
 
-/** 快照里的标签总数（已被过滤掉的内部页面不算）。 */
+/** 快照里的标签总数。当前窗口快照不再过滤内部页面。 */
 export function countSnapshotTabs(snapshot: WindowSnapshot): number {
   return snapshot.groups.reduce((sum, bucket) => sum + bucket.tabs.length, 0) +
     snapshot.ungrouped.length

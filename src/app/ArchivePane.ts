@@ -14,7 +14,7 @@ import {
   getNodePath,
   getSubTree,
   isRealBookmark,
-  openableBookmarks,
+  realBookmarks,
   removeSubTree,
   updateNode
 } from '../shared/bookmarks'
@@ -24,7 +24,6 @@ import {escapeHtml} from '../shared/tile'
 import type {BookmarkNode} from '../shared/types'
 import {
   SEPARATOR_LABELS,
-  isInternalUrl,
   isSeparatorUrl,
   separatorKind,
   separatorUrlOf,
@@ -804,18 +803,18 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
   }
 
   /**
-   * 要开成标签的那几条（书签就是它自己；文件夹取它直属**能打开**的书签）。
-   * 内部页面在这里就掉掉，不能留给 `tabs.create` 去抛错。
+   * 要开成标签的那几条（书签就是它自己；文件夹取它直属的真实书签）。
+   * 是否真的允许导航由 Chrome 的 `tabs.create` 决定，不能凭协议前缀先过滤掉。
    */
   function archiveOpenItems(payload: DragPayload): {url: string}[] {
     if (payload.kind === 'bookmark') {
       const url = bookmarkUrl(payload.id)
-      return url && !isInternalUrl(url) ? [{url}] : []
+      return url ? [{url}] : []
     }
     if (payload.kind !== 'folder') return []
 
     const folder = nodeIndex.get(payload.id)
-    return openableBookmarks(folder?.children ?? []).map((node) => ({url: node.url as string}))
+    return realBookmarks(folder?.children ?? []).map((node) => ({url: node.url as string}))
   }
 
   /** 只按 id 取标题（调用方只会传文件夹 id：给新建分组起名）。 */
@@ -930,11 +929,6 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
   async function openBookmarkNow(id: string): Promise<void> {
     const url = bookmarkUrl(id)
     if (!url) return
-    if (isInternalUrl(url)) {
-      // `isInternalUrl` 不只 `chrome://`（还有 `data:` 等），所以不说「浏览器内部页面」。
-      setStatus(status, '这一条扩展打不开（浏览器内部页面或 data: 网址），请手动复制网址。', 'error')
-      return
-    }
     try {
       await chrome.tabs.create({url, active: true})
       setStatus(status, '已打开。', 'ok')
