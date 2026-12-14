@@ -322,6 +322,28 @@ export function createFavoriteBar(
 
   // ———————————————— 交互 ————————————————
 
+  list.addEventListener('wheel', (event) => {
+    if (!event.cancelable || event.ctrlKey || event.shiftKey) return
+    // 已有横向输入（例如触控板）交给浏览器，只转换普通的纵向滚轮。
+    const mode = event.deltaMode
+    if (event.deltaX !== 0 || event.deltaY === 0) return
+
+    const width = list.clientWidth
+    const maxScroll = list.scrollWidth - width
+    const left = list.scrollLeft
+    if (maxScroll <= 0 || (event.deltaY < 0 ? left <= 0 : left >= maxScroll)) return
+
+    let delta = event.deltaY
+    if (mode === WheelEvent.DOM_DELTA_LINE) {
+      const style = getComputedStyle(list)
+      delta *= Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize)
+    } else if (mode === WheelEvent.DOM_DELTA_PAGE) {
+      delta *= width
+    }
+    event.preventDefault()
+    list.scrollLeft = left + delta
+  }, {passive: false})
+
   element.addEventListener('click', (event) => {
     const target = event.target as HTMLElement
 
