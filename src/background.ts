@@ -1,5 +1,5 @@
 /**
- * 后台脚本只做一件事：点工具栏图标时把主界面作为独立标签页打开。
+ * 点工具栏图标时把主界面作为独立标签页打开。
  *
  * 不走侧边栏（`side_panel`）：主界面需要横向空间（两栏 + 中间一列），挤在窄面板里很难用。
  *
@@ -44,4 +44,69 @@ chrome.action.onClicked.addListener((tab) => {
   openAppPage(tab?.windowId, tab?.index).catch((error: unknown) => {
     console.error('[tabfurl] 无法打开主界面', error)
   })
+})
+
+// 用图标渐变下沿的紫色（见 tools/generate-icons.mjs）。
+const BADGE_COLOR = '#7c3aed'
+// 一窗只跑一次刷新；刷新期间又收到事件，就再读一次最新结果。不缓存计数。
+const badgeRefreshes = new Map<number, boolean>()
+
+async function refreshWindowBadge(windowId: number): Promise<void> {
+  const refreshing = badgeRefreshes.has(windowId)
+  badgeRefreshes.set(windowId, true)
+  if (refreshing) return
+
+  while (badgeRefreshes.get(windowId)) {
+    badgeRefreshes.set(windowId, false)
+    try {
+      const {tabs, focused, type} = await chrome.windows.get(windowId, {populate: true})
+      if (type !== 'normal' || !tabs) continue
+      const tabId = tabs.find((tab) => tab.active)?.id
+      if (tabId === undefined) continue
+      const text = String(tabs.length)
+      // 新标签页还没有专属角标，先继承前台窗口最近一次写入的数字，不闪成空白。
+      const updates = [chrome.action.setBadgeText({tabId, text})]
+      if (focused) updates.push(chrome.action.setBadgeText({text}))
+      await Promise.all(updates)
+    } catch (error) {
+      // 快速关闭窗口或标签页时，查询或写角标的目标可能已经不存在。
+      console.debug('[tabfurl] 无法更新标签页数量角标', error)
+    }
+  }
+  badgeRefreshes.delete(windowId)
+}
+
+async function initializeBadges(): Promise<void> {
+  try {
+    const [windows] = await Promise.all([
+      chrome.windows.getAll({windowTypes: ['normal']}),
+      chrome.action.setBadgeBackgroundColor({color: BADGE_COLOR})
+    ])
+    for (const {id} of windows) {
+      if (id !== undefined) void refreshWindowBadge(id)
+    }
+  } catch (error) {
+    console.error('[tabfurl] 无法初始化标签页数量角标', error)
+  }
+}
+
+chrome.runtime.onInstalled.addListener(initializeBadges)
+chrome.runtime.onStartup.addListener(initializeBadges)
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId !== chrome.windows.WINDOW_ID_NONE) void refreshWindowBadge(windowId)
+})
+chrome.tabs.onCreated.addListener(({windowId}) => void refreshWindowBadge(windowId))
+chrome.tabs.onRemoved.addListener((_tabId, {windowId, isWindowClosing}) => {
+  if (!isWindowClosing) void refreshWindowBadge(windowId)
+})
+chrome.tabs.onActivated.addListener(({windowId}) => void refreshWindowBadge(windowId))
+chrome.tabs.onDetached.addListener((_tabId, {oldWindowId}) => void refreshWindowBadge(oldWindowId))
+chrome.tabs.onAttached.addListener((_tabId, {newWindowId}) => void refreshWindowBadge(newWindowId))
+chrome.tabs.onReplaced.addListener(async (tabId) => {
+  try {
+    const {windowId} = await chrome.tabs.get(tabId)
+    void refreshWindowBadge(windowId)
+  } catch (error) {
+    console.debug('[tabfurl] 无法读取替换后的标签页', error)
+  }
 })
