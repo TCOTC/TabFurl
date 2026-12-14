@@ -61,8 +61,8 @@ pnpm preview:serve --tree "$env:TEMP/tree.json"
 **输出文件里含你的真实书签**，写到 `%TEMP%` 之类的临时位置，别提交。
 ## 桩给了什么
 
-- `window.__tabs`：左栏看到的标签。一个分组三枚，其中一枚是**浏览器内部页面**（`chrome://newtab`，
-  界面会过滤掉它）；另有 `status: 'unloaded'` 的一枚与活动标签一枚。
+- `window.__tabs`：左栏看到的标签。一个分组三枚，其中一枚是浏览器内部页面（`chrome://newtab`），
+  一枚是 `status: 'unloaded'`。组外还有一枚活动标签。
 - `window.__calls`：`{bookmarks[], tabs[], tabGroups[], windows[]}`，记下每一次 `chrome.*` 写入。
   **断言「真的搬了 / 真的没搬」靠它**，比读 DOM 更直接。
 - `window.__fire`：手工派发事件（桩里每次改窗口都走它）。
@@ -83,13 +83,13 @@ pnpm preview:serve --tree "$env:TEMP/tree.json"
 
 | 断言 | 期望 |
 | --- | --- |
-| `#window-list li` 数 | `4`（分组行 + 组内 2 枚 + 散装 1 枚） |
-| 左栏标题 | `工作` / `工作 A` / `x.com 的某条推文` / `散装 C` |
-| `#left-count` | `3`（内部页面不计） |
+| `#window-list li` 数 | `5`（分组行 + 组内 3 枚 + 散装 1 枚） |
+| 左栏标题 | `工作` / `工作 A` / `x.com 的某条推文` / `新标签页` / `散装 C` |
+| 窗口路径末尾的 `#left-count` | `4`（标签页数） |
 | `#archive-list li` 数 | `2`（起点 = 第一个收藏「常用」） |
 | 面包屑 | `书签/书签栏/常用` |
-| `#archive-count` | `2` |
-| `.favs-host .chip` 数 | `6`（**两块视图各 3 个**：左栏那条在 hidden 容器里，DOM 仍然存在） |
+| 右栏路径末尾的 `#archive-count` | `2` |
+| `.favs-nav .chip` 数 | `8`（两栏各 3 个收藏文件夹，两个列表的首项均为固定的「当前窗口」） |
 | `#save-label` / `#open-label` | `存过去 (0)` / `打开 (0)`（两侧默认都不选） |
 | `__calls.bookmarks` / `__calls.tabs` | `0` / `0`（加载界面不写任何东西） |
 

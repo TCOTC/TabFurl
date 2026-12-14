@@ -8,7 +8,7 @@ import {
 import {q, type AppEvents} from './dom'
 
 /**
- * 主界面：两栏（窗口 / 收藏夹 ⇄ 收藏夹），两条 chip 栏各挂在两栏表头上。
+ * 主界面：两栏各自显示当前窗口或收藏夹，顶部各有一条收藏栏。
  *
  * **页面里没有标题块**（那两行占掉几十像素，而界面本身已说明它是谁）→ 名字放在标签页标题上（`document.title`）。
  * **没有标签页切换**：保存与打开是同一个东西的两侧，并排摆着才看得清「存到哪、从哪取」。
@@ -38,11 +38,9 @@ export function App(): void {
     archiveChanged: async () => {
       await panel.refresh()
     },
-    folderChosen: async (folderId, side) => {
-      // 点哪一栏的 chip 就跳哪一栏：同一个「跳到这一层」的意图，有两个落点。
-      if (side === 'left') await panel.navigateToLeft(folderId)
-      else await panel.navigateTo(folderId)
-    },
+    folderChosen: (folderId, side) => panel.navigateTo(folderId, side),
+    currentWindowChosen: (side) => panel.showCurrentWindow(side),
+    windowViewChanged: (side, visible) => (side === 'left' ? leftBar : rightBar).setWindowActive(visible),
     favoritesChanged: async () => {
       // 收藏变了可能意味着「起点」变了（第一个收藏就是落点），所以两边都要重算一次：
       // 状态那边读存储并通知两块视图，面板那边重新决定落在哪一层。
@@ -60,8 +58,8 @@ export function App(): void {
    * 状态那份不碰 DOM（只读写存储并叫一声），重画交给视图 → 两条视图不需要互相认识。
    */
   const favorites = createFavoriteStore(events)
-  const rightBar = createFavoriteBar(favorites, events, 'right', () => panel.currentFolderId())
-  const leftBar = createFavoriteBar(favorites, events, 'left', () => panel.leftFolderId())
+  const rightBar = createFavoriteBar(favorites, events, 'right', () => panel.currentFolderId('right'))
+  const leftBar = createFavoriteBar(favorites, events, 'left', () => panel.currentFolderId('left'))
   q<HTMLElement>(panel.element, `#${FAVORITE_HOST_ID}`).append(rightBar.element)
   q<HTMLElement>(panel.element, `#${LEFT_FAVORITE_HOST_ID}`).append(leftBar.element)
 

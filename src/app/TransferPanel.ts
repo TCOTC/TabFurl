@@ -19,9 +19,11 @@ import {
   q,
   setStatus,
   spotIn,
+  windowPanePrefix,
   type AppEvents,
   type ArchiveDrop,
   type DragPayload,
+  type PaneSide,
   type Panel
 } from './dom'
 import {createArchivePane, type ArchivePane} from './ArchivePane'
@@ -59,17 +61,13 @@ const DRAG_TYPE = 'application/x-tabfurl'
 
 type RestoreKind = 'newWindow' | 'currentWindow'
 
-/**
- * 左栏看什么：当前窗口的标签，还是另一个收藏夹。
- *
- * 两档互斥、又没有「一次点两个」的说法，所以界面上是一枚分段控件而不是两个按钮。
- */
+/** 一栏显示当前窗口的标签，或书签文件夹。 */
 type Mode = 'window' | 'archive'
 
 /**
  * 收藏文件夹 chip 栏的挂载点 id。
  *
- * `App` 用它把 chip 栏放进右栏表头**下面那一行**，而 `TransferPanel` 只管留出这个位置——
+ * `App` 用它把 chip 栏放进右栏表头，而 `TransferPanel` 只管留出这个位置——
  * 这样两个界面模块仍然互不 import（面板不知道挂进来的会是什么）。
  *
  * 位置必须在 `TEMPLATE` **之前**：模板字面量在求值时就会读它。
@@ -77,7 +75,7 @@ type Mode = 'window' | 'archive'
 export const FAVORITE_HOST_ID = 'favorite-host'
 
 /**
- * 左栏那枚两档控件的挂载点 id。
+ * 左栏收藏栏的挂载点 id。
  *
  * `App` 用它把**左栏**的 chip 栏放进左栏表头（与右栏那条是同一份数据的两块视图）。
  * 与 `FAVORITE_HOST_ID` 同理：面板只留位置，两个界面模块仍然互不 import。
@@ -85,7 +83,7 @@ export const FAVORITE_HOST_ID = 'favorite-host'
 export const LEFT_FAVORITE_HOST_ID = 'left-favorite-host'
 
 /**
- * 一个收藏夹栏的标记——**不含表头**（表头两栏不一样：右栏是标题 + chip 栏，左栏是两档控件）。
+ * 一个收藏夹栏的标记——**不含表头**（收藏栏在模式切换时也保留）。
  *
  * 右栏本来就是这一套，F7 之后**左栏也能切成收藏夹**，所以它必须能被生成两份，而不是复制一遍 HTML。
  * 两栏的 `id` 用前缀区分（`archive` / `left-archive`）：两个 `ArchivePane` 住在同一份 DOM 里，
@@ -108,7 +106,9 @@ function archiveColumnMarkup(prefix: string): string {
         -->
         <div class="box__top">
           <div class="box__bar">
-            <nav class="path" id="${prefix}-path" aria-label="当前所在的收藏夹位置"></nav>
+            <nav class="path" id="${prefix}-path" aria-label="${prefix === 'archive' ? '右栏路径' : '左栏路径'}">
+              <span class="badge path__count" id="${prefix}-count" title="本层条目数">0</span>
+            </nav>
             <div class="row row--compact" id="${prefix}-actions">
               <!--
                 「取消选中」在**全部展开左边**，而且只在真的选中了东西时才露面
@@ -146,63 +146,47 @@ function archiveColumnMarkup(prefix: string): string {
   `
 }
 
-const TEMPLATE = `
-  <div class="split" id="split">
-    <section class="col" id="left-col">
-      <header class="col__head">
-        <!--
-          左栏看什么，是**两档**而不是两个按钮：这两个东西互斥、又没有「一次点两个」的说法，
-          所以做成一枚分段控件（同一件事的两种取值），而不是两条命令。
-
-          位置就在这一栏表头、顶掉原来那个标题：它改的就是这一栏装什么，
-          摆在别处都要用户先建立一次「这点的是左边」的心智映射；
-          而右栏同一个位置放的是 chip 栏，于是两栏表头从此对称——
-          左边是「这一栏看什么」，右边是「这一栏从哪开始」。
-
-          **不新增一行高度**：这个位置本来就空着一大片（理由见 docs/design.md 七）。
-        -->
-        <div class="modes" role="group" aria-label="左栏显示什么">
-          <button type="button" class="mode is-active" data-mode="window" aria-pressed="true">当前窗口</button>
-          <button type="button" class="mode" data-mode="archive" aria-pressed="false">收藏夹</button>
-        </div>
-        <!--
-          胸章**只有一个，而且在两档控件外面**：它说的是「左栏现在有几条」
-          （窗口档是标签数，收藏夹档是那个文件夹里的条目数），而那是**同一件事的数**——
-          两个档各背一枚时，两枚里总有一枚在说另一个档的事，而且看上去就像两个计数器并排。
-          它由面板按当前这一档写（两个数分属两个模块，只有面板同时认得）。
-        -->
-        <span class="badge" id="left-count">0</span>
-        <!--
-          左栏的 chip 栏只在这一栏看着收藏夹时出现（看窗口时它没地方可跳）。
-          与右栏那条是**同一份数据的两块视图**：在任一栏加/删/排序，两条一起变；
-          点某一栏的 chip 只跳那一栏。理由见 docs/design.md 七。
-        -->
-        <div class="favs-host" id="${LEFT_FAVORITE_HOST_ID}" hidden></div>
-      </header>
-      <div class="left-view" id="window-view">
-        <div class="row row--compact" id="window-all-host">
-          <!--
-            「取消选中」只在真选中了标签时露面；没有时用 is-slot-hidden 藏起来而不是
-            display: none——一出现就把右边那枚刷新按钮往左顶。
-          -->
-          <button type="button" class="btn btn--ghost btn--sm is-slot-hidden"
-                  id="window-clear-pick-btn" title="取消选中的标签页与分组（也可以点空白处）">取消选中</button>
-        </div>
+/** 两栏渲染同一个窗口时，各有自己的滚动容器。 */
+function windowColumnMarkup(side: PaneSide, hidden = false): string {
+  const prefix = windowPanePrefix(side)
+  return `
+      <div class="pane-view" id="${prefix}-view" ${hidden ? 'hidden' : ''}>
         <div class="box" data-drop-pane="window">
+          <div class="box__top">
+            <div class="box__bar">
+              <div class="path">
+                <span class="path__item">
+                  <span class="path__label">当前窗口</span>
+                  <span class="badge path__count" id="${side === 'left' ? 'left-count' : 'right-window-count'}" title="当前窗口的标签页数">0</span>
+                </span>
+              </div>
+              <div class="row row--compact" id="${prefix}-all-host">
+                <button type="button" class="btn btn--ghost btn--sm is-slot-hidden"
+                        id="${prefix}-clear-pick-btn" title="取消选中的标签页与分组（也可以点空白处）">取消选中</button>
+              </div>
+            </div>
+          </div>
           <!--
             先放几块骨架：数据是异步读来的（设置 + 标签 + 书签树三处），在它们回来之前列表是空的，
             而「空列表」与「真的没有标签」长得一模一样——用户看到的是「先空一下、内容再蹦出来」。
             骨架把这一段变成「正在读」（尺寸见 app.css 的 .skeleton）。
           -->
-          <ul class="list is-picking" id="window-list">
+          <ul class="list list--window is-picking" id="${prefix}-list">
             <li class="skeleton" aria-hidden="true"></li>
             <li class="skeleton" aria-hidden="true"></li>
             <li class="skeleton" aria-hidden="true"></li>
           </ul>
         </div>
       </div>
-      <!-- 左栏的收藏夹视图：右栏那一整套的第二个实例（模板同一份，id 前缀不同）。 -->
-      <div class="left-view" id="left-archive-view" hidden>
+  `
+}
+
+const TEMPLATE = `
+  <div class="split" id="split">
+    <section class="col" id="left-col" aria-label="左栏">
+      <header id="${LEFT_FAVORITE_HOST_ID}"></header>
+${windowColumnMarkup('left')}
+      <div class="pane-view" id="left-archive-view" hidden>
 ${archiveColumnMarkup('left-archive')}
       </div>
     </section>
@@ -239,20 +223,12 @@ ${archiveColumnMarkup('left-archive')}
       <button type="button" class="btn btn--ghost btn--sm" id="undo-btn" disabled>撤销上次保存</button>
     </div>
 
-    <section class="col" id="right-col">
-      <header class="col__head">
-        <h2 class="col__title">收藏夹 <span class="badge" id="archive-count">0</span></h2>
-        <!--
-          收藏文件夹的 chip 栏由 App 挂进这个位置（见导出常量 FAVORITE_HOST_ID）：
-          面板只提供位置，不知道该挂什么——它要是自己 import 那个模块，两个界面模块就栓到一起了。
-
-          它跟在标题**右边**（不是另起一行）：标题只是两个字加一枚胸章，而右边那一大片
-          本来就空着。放同一行之后省下一行的高度，chip 多的时候也还有地方换行
-          （flex-wrap，见 app.css 的 .col__head）。
-        -->
-        <div class="favs-host" id="${FAVORITE_HOST_ID}"></div>
-      </header>
+    <section class="col" id="right-col" aria-label="右栏">
+      <header id="${FAVORITE_HOST_ID}"></header>
+${windowColumnMarkup('right', true)}
+      <div class="pane-view" id="archive-view">
 ${archiveColumnMarkup('archive')}
+      </div>
     </section>
   </div>
 
@@ -284,14 +260,10 @@ ${archiveColumnMarkup('archive')}
  * - 没有会话层：每次保存都是往当前展示的那一层里**追加**，不做去重，同名文件夹也不合并。
  */
 export interface TransferPanel extends Panel {
-  /** 跳到某一层。右栏的 chip 栏用它——导航归面板，外部只发意图。 */
-  navigateTo(folderId: string): Promise<void>
-  /** 跳到左栏那一层（左栏的 chip 栏用它）。必要时会先把左栏切到收藏夹档。 */
-  navigateToLeft(folderId: string): Promise<void>
-  /** 右栏正站在哪一层（空串表示还没落到任何一层）。 */
-  currentFolderId(): string
-  /** 左栏正站在哪一层（只有收藏夹档下才有值）。 */
-  leftFolderId(): string
+  navigateTo(folderId: string, side: PaneSide): Promise<void>
+  showCurrentWindow(side: PaneSide): void
+  /** 这一栏在显示哪个收藏夹，窗口视图下为空。 */
+  currentFolderId(side: PaneSide): string
 }
 export function createTransferPanel(events: AppEvents): TransferPanel {
   const element = createPanelElement('transfer')
@@ -300,11 +272,6 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   const status = q<HTMLSpanElement>(element, '#status')
   const split = q<HTMLElement>(element, '#split')
   const mid = q<HTMLElement>(element, '#mid')
-  const windowView = q<HTMLElement>(element, '#window-view')
-  const leftArchiveView = q<HTMLElement>(element, '#left-archive-view')
-  const leftCol = q<HTMLElement>(element, '#left-col')
-  const rightCol = q<HTMLElement>(element, '#right-col')
-  const leftFavoritesHost = q<HTMLElement>(element, `#${LEFT_FAVORITE_HOST_ID}`)
 
   /**
    * 共享的忙标记。
@@ -325,13 +292,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   /** 撤销目标：最近一次写入新建的 id。**只存在内存里**，关掉界面就失效。 */
   let lastWrite: {folderIds: string[]; bookmarkIds: string[]} | undefined
 
-  /**
-   * 两栏的收藏夹实例。
-   *
-   * 右栏一直有；左栏那个在「当前窗口」档下藏着（`display: none`），切过去才读数据。
-   * 元素靠 **id 前缀**分开（`archive` / `left-archive`）——两个实例住在同一份 DOM 里，
-   * id 重了就会各自找到对方的东西。
-   */
+  /** 两栏共用写入状态和刷新路径，各自导航书签树。 */
   const paneDeps = {
     events,
     flags,
@@ -343,17 +304,26 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     // 换层或选择变了时重算中间那一列（存过去的提示、「打开 / 移动 (N)」）。
     onStateChanged: () => updateButtons()
   }
-  const archive: ArchivePane = createArchivePane({...paneDeps, root: rightCol, idPrefix: 'archive'})
-  const leftArchive: ArchivePane = createArchivePane({
-    ...paneDeps,
-    // 根用**整栏**而不是那个视图：面包屑与那几个按钮在视图里，而**表头里的东西**（chip 栏所在的那一行）
-    // 不在——左栏那个实例需要整栏才能把自己的部分找全。id 都带前缀，所以在整栏范围内查也不会串到右栏去。
-    root: leftCol,
-    idPrefix: 'left-archive'
-  })
+  function createPane(side: PaneSide, mode: Mode, archivePrefix: string) {
+    const prefix = windowPanePrefix(side)
+    const windowView = q<HTMLElement>(element, `#${prefix}-view`)
+    const archiveView = q<HTMLElement>(element, `#${archivePrefix}-view`)
+    return {
+      mode,
+      windowView,
+      archiveView,
+      archive: createArchivePane({...paneDeps, root: archiveView, idPrefix: archivePrefix}),
+      windowList: q<HTMLUListElement>(windowView, `#${prefix}-list`),
+      windowCount: q<HTMLSpanElement>(windowView, '.path__count'),
+      clearPickButton: q<HTMLButtonElement>(windowView, `#${prefix}-clear-pick-btn`)
+    }
+  }
 
-  const windowList = q<HTMLUListElement>(element, '#window-list')
-  const leftCount = q<HTMLSpanElement>(element, '#left-count')
+  const panes = {
+    left: createPane('left', 'window', 'left-archive'),
+    right: createPane('right', 'archive', 'archive')
+  }
+  const bothPanes = [panes.left, panes.right]
   const saveButton = q<HTMLButtonElement>(element, '#save-btn')
   const saveLabel = q<HTMLSpanElement>(element, '#save-label')
   const openButton = q<HTMLButtonElement>(element, '#open-btn')
@@ -362,12 +332,11 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   const openWindowLabel = q<HTMLSpanElement>(element, '#open-window-label')
   const undoButton = q<HTMLButtonElement>(element, '#undo-btn')
   const noGroupCheck = q<HTMLInputElement>(element, '#no-group-check')
-  const windowClearPickButton = q<HTMLButtonElement>(element, '#window-clear-pick-btn')
 
   /**
-   * 三块列表的刷新按钮。
+   * 各视图的刷新按钮。
    *
-   * 窗口栏的刷新按钮单独靠右；两个收藏夹栏的刷新按钮紧跟各自的书签管理器按钮。
+   * 它们都放在框内路径栏的右端。窗口栏与「取消选中」同组，收藏夹栏与书签管理器同组。
    *
    * 两者都**不置灰**（哪怕 `busy`）：这是手动退路，正因为「界面看着不对」才点它。
    * 两者走的是**同一条** `refresh()`：右栏不为「只重读书签树」另写一条路径，
@@ -388,12 +357,10 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     return button
   }
 
-
-  q<HTMLDivElement>(element, '#window-all-host').append(
-    makeRefreshButton('window-refresh-btn', '重新读取当前窗口的标签页')
-  )
-  // 两个收藏夹栏都把刷新放在框内工具栏的末尾，紧跟书签管理器按钮。
+  // 刷新放在各视图工具栏的末尾。
   for (const [actionsId, buttonId, label] of [
+    ['window-all-host', 'window-refresh-btn', '重新读取当前窗口的标签页'],
+    ['right-window-all-host', 'right-window-refresh-btn', '重新读取当前窗口的标签页'],
     ['archive-actions', 'archive-refresh-btn', '重新读取书签树'],
     ['left-archive-actions', 'left-refresh-btn', '重新读取左栏这一层']
   ] as const) {
@@ -457,13 +424,13 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   }
 
   /**
-   * 左栏上一次渲染用的签名。
+   * 共用窗口列表上一次渲染用的签名。
    *
    * 初次为 `undefined`（还没渲染过，列表里是骨架），所以第一次一定会建 DOM。
    */
   let windowSignature: string | undefined
   /**
-   * 左栏的多选状态。
+   * 两份窗口列表共享的多选状态。
    *
    * **与两个收藏夹栏是同一个实现**（`pickSet.ts`）：选中集、归约、三种手势只有一份。
    * 本栏只交代两件数据：父链（组内标签 → 分组行）与 Shift 范围怎么取（这一列可见行）。
@@ -477,7 +444,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     rangeTo: windowRangeTo
   })
   /**
-   * 左栏里正在等第二次确认的关闭目标。
+   * 当前窗口里正在等第二次确认的关闭目标。
    *
    * 与右栏的 `pendingDeleteId` 分开一个变量：两边长得像，但一个是书签 id、一个是
    * tabId / 分组下标，合成一个变量只会让两处的判断互相干扰。
@@ -494,63 +461,36 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
    */
   let draggingPane: ArchivePane | undefined
 
-  /**
-   * 左栏看什么。
-   *
-   * **不落盘**：与展开状态同理，它是一次浏览过程中的视图状态，不是偏好——
-   * 打开界面永远是「窗口 ⇄ 收藏夹」那副样子。
-   */
-  let mode: Mode = 'window'
-
-  /**
-   * 切换左栏这一档。
-   *
-   * 两侧的收藏夹数据都**只在自己可见时才读**：窗口档下左栏那个实例是 `display: none`，
-   * 读了也白读（还要多一次 `getSubTree`）。所以第一次切过去时才 `reload()`。
-   */
-  async function setMode(next: Mode): Promise<void> {
-    if (mode === next) return
-    mode = next
+  /** 视图状态只属于当前页面。两栏同类型时只用原生列表操作和拖拽。 */
+  function setMode(side: PaneSide, next: Mode): void {
+    const pane = panes[side]
+    if (pane.mode === next) return
+    pane.mode = next
     applyMode()
-    // 两侧的收藏夹数据都**只在自己可见时才读**：窗口档下左栏那个实例是 `display: none`，
-    // 读了也白读（还要多一次 `getSubTree`）。所以第一次切过去时才 `reload()`。
-    if (next === 'archive') await leftArchive.reload()
+    events.windowViewChanged(side, next === 'window')
   }
 
-  /**
-   * 让界面反映 `mode`：换左栏那一块、收起中间那一列、给出两档的选中态。
-   *
-   * 中间那一列**整列收起**，而不是把里面的按钮逐个藏起来：
-   * 两栏都是收藏夹时，窗口语义的五个控件（存过去 / 打开 / 新窗口 / 不建分组 / 撤销）
-   * 一个都不成立。这一档完全靠拖拽，所以列里也没有别的东西可放——空的列就该真的没有。
-   *
-   * 末尾要调一次 `updateButtons()`：那枚共用的胸章跟着这一档走。
-   */
   function applyMode(): void {
-    const isArchive = mode === 'archive'
-    if (isArchive) clearWindowPick()
-    windowView.hidden = isArchive
-    leftArchiveView.hidden = !isArchive
-    // 左栏的 chip 栏只在看着收藏夹时露面（看窗口时它没地方可跳）。
-    leftFavoritesHost.hidden = !isArchive
-    for (const button of element.querySelectorAll<HTMLButtonElement>('.mode')) {
-      const active = button.dataset.mode === mode
-      button.classList.toggle('is-active', active)
-      button.setAttribute('aria-pressed', String(active))
+    const bothArchives = bothPanes.every((pane) => pane.mode === 'archive')
+    if (bothArchives) clearWindowPick()
+    mid.hidden = panes.left.mode === panes.right.mode
+    split.classList.toggle('split--matching', mid.hidden)
+    split.classList.toggle('split--reversed', panes.left.mode === 'archive' && !mid.hidden)
+    for (const pane of bothPanes) {
+      pane.windowView.hidden = pane.mode !== 'window'
+      pane.archiveView.hidden = pane.mode !== 'archive'
+      pane.archive.setPickScope(bothArchives ? 'all' : 'open')
     }
-    mid.hidden = isArchive
-    // 轨道同时从三条收到两条：不收的话中间那个空轨道还会吃掉一格 `gap`。
-    split.classList.toggle('split--archive', isArchive)
-    // 窗口档的收藏夹栏只负责「打开」→ 只能点选会被打开的行；
-    // 两栏都是收藏夹时是搬东西 → 任意层级的行都能点选（整棵子树可以拖）。
-    const scope = isArchive ? 'all' : 'open'
-    archive.setPickScope(scope)
-    leftArchive.setPickScope(scope)
-    // 换了一档，那枚共用的胸章与中间那一列的计数都跟着换一套。
     syncWindowPicks()
   }
 
-  // ———————————————— 左栏 ————————————————
+  /** 中间按钮只在一边是窗口、另一边是收藏夹时工作。 */
+  function transferArchive(): ArchivePane | undefined {
+    if (panes.left.mode === panes.right.mode) return undefined
+    return (panes.left.mode === 'archive' ? panes.left : panes.right).archive
+  }
+
+  // ———————————————— 当前窗口 ————————————————
 
   function allWindowTabs(): TabSnapshot[] {
     return windowChildren.flatMap((child) =>
@@ -596,7 +536,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
 
   function renderWindow(): void {
     // 结构没变就什么都不做：`refresh()` 会被频繁重跑（保存、删除、改名、拖一条收藏夹条目…），
-    // 每次重建整个左栏在屏幕上就是一次无意义的整列重绘（实测：挪一根分隔线时「存过去 (N)」闪一下）。
+    // 书签变动也会触发刷新，避免重建内容没变的窗口列表。
     const key = pendingCloseKey(pendingClose)
     const signature = windowSignatureOf(windowChildren) + '|' + (key ?? '')
     if (signature === windowSignature) {
@@ -605,19 +545,13 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     }
     windowSignature = signature
 
-    if (windowChildren.length === 0) {
-      windowList.innerHTML = '<li class="empty">当前窗口没有可保存的标签页。</li>'
-      syncWindowPicks()
-      return
-    }
-
-    windowList.innerHTML = windowChildren
-      .map((child, index) =>
-        child.kind === 'tab'
-          ? tabRowMarkup(child.tab, key)
-          : groupRowMarkup(child, index, key)
-      )
-      .join('')
+    const markup = windowChildren.length === 0
+      ? '<li class="empty">当前窗口没有可保存的标签页。</li>'
+      : windowChildren.map((child, index) => child.kind === 'tab'
+        ? tabRowMarkup(child.tab, key)
+        : groupRowMarkup(child, index, key)
+      ).join('')
+    for (const pane of bothPanes) pane.windowList.innerHTML = markup
 
     syncWindowPicks()
   }
@@ -627,7 +561,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
    * `data-pick-line` 是稳定的键（`t<tabId>` / `g<groupId>`，拿不到 groupId 才退回 `g<index>`），
    * 范围选择与 Shift 起点都按它比。
    */
-  function windowPickLines(): HTMLElement[] {
+  function windowPickLines(windowList: HTMLElement): HTMLElement[] {
     return [...windowList.querySelectorAll<HTMLElement>('[data-pick-line]')]
   }
 
@@ -680,19 +614,17 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
    * 分组被选中 → 写成一个文件夹；组内标签被逐枚选中（哪怕一枚不落）→ 就地写散装书签。
    */
   function ownPickedTabIds(): Set<number> {
-    const out = new Set<number>()
-    for (const key of picks.ids()) {
-      if (windowRowParents.has(key)) out.add(Number(key.slice(1)))
-    }
-    return out
+    return new Set(allWindowTabs()
+      .filter((tab) => picks.has(tabPickKey(tab.tabId)))
+      .map((tab) => tab.tabId))
   }
 
   function ownPickedGroupKeys(): Set<string> {
-    const out = new Set<string>()
-    for (const key of picks.ids()) {
-      if (!windowRowParents.has(key)) out.add(key)
-    }
-    return out
+    return new Set(windowChildren.flatMap((child, index) => {
+      if (child.kind !== 'group') return []
+      const key = groupPickKey(child, index)
+      return picks.has(key) ? [key] : []
+    }))
   }
 
   /**
@@ -700,9 +632,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
    * 起点或终点找不到时退化成「只选终点那一行」（与收藏夹栏同一个退化）。
    */
   function windowRangeTo(from: string | undefined, to: string): string[] {
-    const keys = windowPickLines()
-      .map((line) => line.dataset.pickLine)
-      .filter((key): key is string => key !== undefined)
+    const keys = [...windowRowKeys]
     const at = (value: string | undefined): number =>
       value === undefined ? -1 : keys.indexOf(value)
     const fromAt = at(from)
@@ -721,7 +651,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     const target = event.target as HTMLElement
     if (target.closest('input, button, a')) return false
     const line = target.closest<HTMLElement>('[data-pick-line]')
-    const id = line && windowList.contains(line) ? line.dataset.pickLine : undefined
+    const id = line?.dataset.pickLine
     if (!picks.click({id, shift: event.shiftKey, toggle: event.ctrlKey || event.metaKey})) {
       return false
     }
@@ -733,15 +663,17 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   function syncWindowPicks(): void {
     // 先剪掉已不存在的行键并重新归约：容器的选中覆盖子级，子级不该在集合里各占一条。
     picks.prune(windowRowKeys)
-    const lines = windowPickLines()
-    const inBox = lines.map(lineWithinPick)
-    lines.forEach((line, index) => {
-      const on = inBox[index] === true
-      line.classList.toggle('is-picked', on)
-      line.classList.toggle('is-picked-start', on && inBox[index - 1] !== true)
-      line.classList.toggle('is-picked-end', on && inBox[index + 1] !== true)
-    })
-    windowClearPickButton.classList.toggle('is-slot-hidden', !hasWindowPick())
+    for (const {windowList, clearPickButton} of bothPanes) {
+      const lines = windowPickLines(windowList)
+      const inBox = lines.map(lineWithinPick)
+      lines.forEach((line, index) => {
+        const on = inBox[index] === true
+        line.classList.toggle('is-picked', on)
+        line.classList.toggle('is-picked-start', on && inBox[index - 1] !== true)
+        line.classList.toggle('is-picked-end', on && inBox[index + 1] !== true)
+      })
+      clearPickButton.classList.toggle('is-slot-hidden', !hasWindowPick())
+    }
     updateButtons()
   }
 
@@ -753,8 +685,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
    * 两栏那两个刷新按钮都走这一条路——**不给某一栏另写一条「只重读书签树」的路径**，
    * 多一条路径就多一处会分叉的地方。
    *
-   * 左栏那个收藏夹实例只在它可见时才重读：窗口档下它是隐形的，重读一遍谁也看不见，
-   * 只是白白多一次 `getSubTree`。
+   * 只重读可见的收藏夹视图，窗口标签由两份列表共用。
    */
   async function refresh(): Promise<void> {
     favoriteFolderIds = (await loadSettings()).favoriteFolderIds
@@ -763,37 +694,36 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     // 选中集的清理（死 id、被容器覆盖的子级）在 `syncWindowPicks()` 里统一做——
     // `renderWindow()` 一定会走到它，这里不再重复一遍。
     renderWindow()
-    if (mode === 'archive') await leftArchive.reload()
-    await archive.reload()
+    for (const pane of bothPanes) {
+      if (pane.mode === 'archive') await pane.archive.reload()
+    }
   }
 
   /**
    * 中间那一列的可用状态与计数。
    *
-   * 两档各算各的：窗口档是「存过去 / 打开 / 新窗口 / 撤销」（跟着左栏的标签选择），
-   * 收藏夹档是「移动过去 / 移动过来」（跟着**两栏各自的**书签选择）。
-   * 两套都算一遍而不是只算当前那档——另一档的按钮还留在 DOM 里，切回去时不该先闪一个旧数字。
+   * 「存过去 / 打开 / 新窗口 / 撤销」随窗口视图显示，切回去时数字已经就绪。
    *
    * 收藏夹实例自己那几枚（新建文件夹 / 记号 / 全部展开 / 管理器）不在这里，
    * 由 `ArchivePane.updateButtons()` 管：合成一个函数会让「谁的按钮在谁手里」变成猜谜。
    */
   function updateButtons(): void {
     const keptTabs = keptTabCount()
-    const keptBookmarks = archive.keptCount()
+    const archive = transferArchive()
+    const keptBookmarks = archive?.keptCount() ?? 0
 
-    // 左栏那一枚胸章：说的是「这一栏现在有几条」——窗口档数标签，收藏夹档数那个文件夹里的条目。
-    // 两个数分属两个模块，而**只有面板同时认得它们**，所以这里按当前这一档来写那个唯一的胸章。
-    leftCount.textContent = String(mode === 'archive' ? leftArchive.count() : allWindowTabs().length)
+    const count = String(allWindowTabs().length)
+    for (const pane of bothPanes) pane.windowCount.textContent = count
 
     saveLabel.textContent = countLabel('存过去', keptTabs)
     openLabel.textContent = countLabel('打开', keptBookmarks)
     openWindowLabel.textContent = countLabel('新窗口', keptBookmarks)
     // 落点写在按钮自己的提示里：写入目标是「当前展示的这一层」，而那一层远在右栏里侧的路径行里，
     // 中间的按钮与它隔了一整栏。悬停能确认「到底存进哪个文件夹」，不必来回对路径。
-    saveButton.title = archive.isWritable()
+    saveButton.title = archive?.isWritable()
       ? `存进「${archive.currentFolderTitle()}」`
       : '书签树的根不接受写入，请先进入某个文件夹'
-    saveButton.disabled = flags.busy || keptTabs === 0 || !archive.isWritable()
+    saveButton.disabled = flags.busy || keptTabs === 0 || !archive?.isWritable()
     openButton.disabled = flags.busy || keptBookmarks === 0
     openWindowButton.disabled = flags.busy || keptBookmarks === 0
     // 撤销按钮**始终占位**：没有可撤销的东西时只是藏起来（`visibility` 不进布局也不接键盘焦点），
@@ -801,22 +731,20 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     undoButton.classList.toggle('is-slot-hidden', !lastWrite)
     undoButton.disabled = flags.busy || !lastWrite
 
-    archive.updateButtons()
-    leftArchive.updateButtons()
+    for (const pane of bothPanes) pane.archive.updateButtons()
   }
 
-  /**
-   * 跳到左栏那一层（左栏的 chip 栏点一下就走到这里）。
-   *
-   * 它会**顺手把左栏切到收藏夹档**：点左栏的 chip 只可能发生在那一档下，但把这两件事写在一起，
-   * 就不需要「谁保证调用顺序」这种默契。
-   */
-  async function navigateToLeft(folderId: string): Promise<void> {
-    if (mode !== 'archive') await setMode('archive')
-    await leftArchive.navigateTo(folderId)
+  /** 收藏入口直接打开所选文件夹。已在该层时重读，补上窗口视图期间的变化。 */
+  async function navigateTo(folderId: string, side: PaneSide): Promise<void> {
+    if (flags.busy) return
+    const pane = panes[side]
+    const enteringArchive = pane.mode === 'window'
+    setMode(side, 'archive')
+    if (enteringArchive && folderId === pane.archive.currentFolderId()) await pane.archive.reload()
+    else await pane.archive.navigateTo(folderId)
   }
 
-  /** 只重读左栏。窗口里的标签变了（而收藏夹没动）时用它。 */
+  /** 只重读窗口数据，并同步两份窗口列表。 */
   async function refreshWindowOnly(): Promise<void> {
     applySnapshot(await snapshotCurrentWindow())
     // 被关掉的标签 / 被解散的分组不能继续留在选中集里——清理在 `syncWindowPicks()` 里统一做。
@@ -824,7 +752,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   }
 
   /**
-   * 窗口里**任何**标签变化都重读左栏。
+   * 窗口里**任何**标签变化都刷新两份窗口列表。
    *
    * 之前只有我们自己的动作才会主动 `refresh()`，所以不由我们发起的变化就看不到：最典型的是
    * 「从收藏夹拖一条到左栏」——新建的标签刚出现时 `url` 可能还没提交（此时它会被
@@ -901,6 +829,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   // ———————————————— 写入 / 撤销 / 打开 ————————————————
 
   async function writeInto(
+    archive: ArchivePane,
     parentId: string,
     children: readonly WindowChild[],
     index?: number,
@@ -962,15 +891,17 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   }
 
   /**
-   * 打开右栏当前选中的内容。
+   * 打开收藏夹栏当前选中的内容。
    *
    * 直接复用 `restoreFolder(当前层, …)`：当前层的直接子级就是要还原的那一层，
    * 「没被选中」由 `excludedFromPick()` 表达。选择**跟随展示的层**：换一层就换成那一层的选择。
    * 「建不建分组」读复选框，不在这里定——它与「开到哪里」是两个独立维度。
    */
   async function openSelection(kind: RestoreKind): Promise<void> {
+    const archive = transferArchive()
+    if (flags.busy || !archive) return
     const folderId = archive.currentFolderId()
-    if (flags.busy || !folderId) return
+    if (!folderId) return
     flags.busy = true
     updateButtons()
     setStatus(status, '正在打开…', 'ok')
@@ -1063,7 +994,8 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     //   收藏夹 → 规约过的顶层 id（否则同一棵子树会被搬两次）；
     //   窗口栏 → 按窗口顺序排好的那一批 tabId。
     const archiveIds = draggingPane?.dragIdsOf(dragged)
-    const windowBatch = windowDragIdsOf(dragged)
+    const sourceList = dragged.closest<HTMLElement>('.list--window')
+    const windowBatch = sourceList ? windowDragIdsOf(dragged) : undefined
     const single = payloadFromDataset(dragged.dataset)
     const payload: DragPayload | undefined = archiveIds
       ? {kind: 'selection', ids: archiveIds}
@@ -1081,10 +1013,10 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     // 只有单条拖动才写：一批里可能有文件夹，而 `text/uri-list` 表达不了。
     const url = dragged.dataset.bookmarkUrl
     if (!archiveIds && !windowBatch && url) event.dataTransfer.setData('text/uri-list', url)
-    if (windowBatch) {
+    if (windowBatch && sourceList) {
       // 窗口栏的多选也把整批标成「正在拖」——只看得到鼠标下那一条在变淡会让人以为只拖了一枚。
       // 用「在框里」而不是「自己被点选」：整组选中时组内每行都在这一批里。
-      for (const line of windowPickLines()) {
+      for (const line of windowPickLines(sourceList)) {
         if (lineWithinPick(line)) line.classList.add('is-dragging')
       }
     } else {
@@ -1108,7 +1040,6 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   function windowDragIdsOf(
     dragged: HTMLElement
   ): {tabIds: number[]; groupKeys: string[]} | undefined {
-    if (!windowList.contains(dragged)) return undefined
     const line = dragged.closest<HTMLElement>('[data-pick-line]')
     const key = line?.dataset.pickLine
     if (!line || key === undefined || !picks.has(key)) return undefined
@@ -1214,11 +1145,11 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   function archivePaneAt(target: HTMLElement): ArchivePane | undefined {
     const pane = target.closest<HTMLElement>('[data-drop-pane="archive"]')
     if (!pane) return undefined
-    return pane.closest('#left-archive-view') ? leftArchive : archive
+    return panes.left.archiveView.contains(pane) ? panes.left.archive : panes.right.archive
   }
 
-  /** 左栏的落点：插到哪一格、归不归组。落在空白处则返回 `end`（追加到末尾）。 */
-  function windowDropSpot(event: DragEvent): WindowDrop {
+  /** 当前窗口的落点，由鼠标下的那份列表决定。 */
+  function windowDropSpot(event: DragEvent, windowList: HTMLElement): WindowDrop {
     const target = event.target as HTMLElement
     const tabRow = target.closest<HTMLElement>('[data-drop-row="tab"]')
     if (tabRow) {
@@ -1244,11 +1175,11 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
       return {kind: 'tab', anchorIndex: Number(last.dataset.tabIndex), after: true, groupId}
     }
 
-    return {kind: 'end', groupId: lastWindowRowGroupId()}
+    return {kind: 'end', groupId: lastWindowRowGroupId(windowList)}
   }
 
-  /** 左栏最后一行属于哪个分组：拖到末尾时用它决定归不归组。 */
-  function lastWindowRowGroupId(): number | undefined {
+  /** 拖到末尾时用目标窗口列表的最后一行决定归组。 */
+  function lastWindowRowGroupId(windowList: HTMLElement): number | undefined {
     const rows = windowList.querySelectorAll<HTMLElement>('[data-drop-row="tab"]')
     const value = rows[rows.length - 1]?.dataset.tabGroup
     return value === undefined ? undefined : Number(value)
@@ -1329,6 +1260,8 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
       // 多选拖动也是一批收藏夹条目（同一个去向：搬）。
       dragging?.kind === 'selection'
 
+    clearDropMarks()
+
     // 拖到自己那一行上：不收。按**落点那一栏收哪类载荷**选口径——
     // 收藏夹栏比节点 id（或那一批里的任意一条），窗口栏比那一枚标签、或那一整个分组。
     // `dropEffect = 'none'` 按规范会让浏览器**连 drop 都不派发**——否则用户会看到一条提示线、
@@ -1345,7 +1278,6 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     // 其余都是「复制」（存成书签 / 开成标签 / 从网页拖来）。光标是用户唯一能看到的预判。
     const moving = (fromArchive && toArchive) || (fromWindow && !toArchive)
     event.dataTransfer.dropEffect = moving ? 'move' : 'copy'
-    clearDropMarks()
 
     if (target) {
       // 落到收藏夹栏的东西（搬条目 / 存标签 / 存链接）**共用同一套行内三分法**：
@@ -1387,8 +1319,8 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
       return
     }
 
-    // 落到左栏。
-    const spot = windowDropSpot(event)
+    const windowList = q<HTMLElement>(pane, '.list--window')
+    const spot = windowDropSpot(event, windowList)
     if (spot.kind === 'end') {
       markEndDrop(windowList, pane)
       return
@@ -1424,7 +1356,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     const target = toArchive ? archivePaneAt(pane) : undefined
     // 落点在清掉标记之前算完：drop 的 target 与坐标只在这一次事件里有效。
     const archiveSpot = target ? target.dropSpot(event) : undefined
-    const windowSpot = toArchive ? undefined : windowDropSpot(event)
+    const windowSpot = toArchive ? undefined : windowDropSpot(event, q<HTMLElement>(pane, '.list--window'))
     // 兜底：正常路径上 `dragover` 已把 dropEffect 置成 none、drop 不会派发，
     // 但万一走到这里，也不能把「拖到自己身上」当真报成一次移动（位置根本没动）。
     const onOwnRow = overOwnRow(event)
@@ -1459,7 +1391,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
         const group = payload?.kind === 'group' ? windowChildren[payload.index] : undefined
         const selectedBatch = payload?.kind === 'tabs' ||
           (payload?.kind === 'group' && group?.kind === 'group' && picks.has(groupPickKey(group, payload.index)))
-        await writeInto(dest.id, children, dest.index, selectedBatch)
+        await writeInto(target, dest.id, children, dest.index, selectedBatch)
       } else if (urls.length > 0) {
         const titles = new Map<string, string>()
         const template = document.createElement('template')
@@ -1482,7 +1414,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     }
     if (payload?.kind === 'bookmark' || payload?.kind === 'folder' || payload?.kind === 'separator') {
       // 用**起点那一栏**的实例：两栏各有一份自己的 `nodeIndex`，拿错一份就找不到那个 id。
-      await openArchiveInto(sourcePane ?? archive, payload, windowSpot ?? {kind: 'end'})
+      if (sourcePane) await openArchiveInto(sourcePane, payload, windowSpot ?? {kind: 'end'})
       return
     }
     if (urls.length > 0) {
@@ -1757,67 +1689,69 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   // ———————————————— 点选 ————————————————
 
 
-  windowList.addEventListener('contextmenu', (event) => {
-    const line = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-pick-line]') : null
-    const key = line?.dataset.pickLine
-    if (!line || !key || flags.busy) return
-    const rows = picks.within(key)
-      ? windowPickLines().filter(row => picks.has(row.dataset.pickLine ?? ''))
-      : [line]
-    const targets: CloseTarget[] = []
-    for (const row of rows) {
-      const close = row.querySelector<HTMLElement>('[data-close], [data-confirm-close]')?.dataset
-      const closeKey = close?.close ?? close?.confirmClose
-      if (!closeKey) return
-      targets.push(parseCloseKey(closeKey))
-    }
-    if (!targets.length) return
-    event.preventDefault()
-    const menu = document.createElement('div')
-    appendDeleteAction(menu, targets.length, () => void closeTargets(targets))
-    showRowMenu(menu, event)
-  })
+  for (const {windowList, clearPickButton} of bothPanes) {
+    windowList.addEventListener('contextmenu', (event) => {
+      const line = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-pick-line]') : null
+      const key = line?.dataset.pickLine
+      if (!line || !key || flags.busy) return
+      const rows = picks.within(key)
+        ? windowPickLines(windowList).filter(row => picks.has(row.dataset.pickLine ?? ''))
+        : [line]
+      const targets: CloseTarget[] = []
+      for (const row of rows) {
+        const close = row.querySelector<HTMLElement>('[data-close], [data-confirm-close]')?.dataset
+        const closeKey = close?.close ?? close?.confirmClose
+        if (!closeKey) return
+        targets.push(parseCloseKey(closeKey))
+      }
+      if (!targets.length) return
+      event.preventDefault()
+      const menu = document.createElement('div')
+      appendDeleteAction(menu, targets.length, () => void closeTargets(targets))
+      showRowMenu(menu, event)
+    })
 
-  windowList.addEventListener('click', (event) => {
-    const target = event.target as HTMLElement
-    const loadButton = target.closest<HTMLButtonElement>('[data-load-tab]')
-    if (loadButton?.dataset.loadTab !== undefined) {
-      void loadTab(Number(loadButton.dataset.loadTab))
-      return
-    }
-    const releaseButton = target.closest<HTMLButtonElement>('[data-release-tab]')
-    if (releaseButton?.dataset.releaseTab !== undefined) {
-      void releaseTab(Number(releaseButton.dataset.releaseTab))
-      return
-    }
-    const closeButton = target.closest<HTMLButtonElement>('[data-close]')
-    if (closeButton?.dataset.close !== undefined) {
-      pendingClose = parseCloseKey(closeButton.dataset.close)
-      renderWindow()
-      return
-    }
-    const confirmClose = target.closest<HTMLButtonElement>('[data-confirm-close]')
-    if (confirmClose?.dataset.confirmClose !== undefined) {
-      void closeTargets([parseCloseKey(confirmClose.dataset.confirmClose)])
-      return
-    }
-    if (target.closest('[data-cancel-close]')) {
-      pendingClose = undefined
-      renderWindow()
-      return
-    }
-    const switchButton = target.closest<HTMLButtonElement>('[data-switch-tab]')
-    if (switchButton?.dataset.switchTab !== undefined) {
-      void switchToTab(Number(switchButton.dataset.switchTab))
-      return
-    }
-    handleWindowPickClick(event)
-  })
+    windowList.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement
+      const loadButton = target.closest<HTMLButtonElement>('[data-load-tab]')
+      if (loadButton?.dataset.loadTab !== undefined) {
+        void loadTab(Number(loadButton.dataset.loadTab))
+        return
+      }
+      const releaseButton = target.closest<HTMLButtonElement>('[data-release-tab]')
+      if (releaseButton?.dataset.releaseTab !== undefined) {
+        void releaseTab(Number(releaseButton.dataset.releaseTab))
+        return
+      }
+      const closeButton = target.closest<HTMLButtonElement>('[data-close]')
+      if (closeButton?.dataset.close !== undefined) {
+        pendingClose = parseCloseKey(closeButton.dataset.close)
+        renderWindow()
+        return
+      }
+      const confirmClose = target.closest<HTMLButtonElement>('[data-confirm-close]')
+      if (confirmClose?.dataset.confirmClose !== undefined) {
+        void closeTargets([parseCloseKey(confirmClose.dataset.confirmClose)])
+        return
+      }
+      if (target.closest('[data-cancel-close]')) {
+        pendingClose = undefined
+        renderWindow()
+        return
+      }
+      const switchButton = target.closest<HTMLButtonElement>('[data-switch-tab]')
+      if (switchButton?.dataset.switchTab !== undefined) {
+        void switchToTab(Number(switchButton.dataset.switchTab))
+        return
+      }
+      handleWindowPickClick(event)
+    })
 
-  windowClearPickButton.addEventListener('click', () => {
-    clearWindowPick()
-    syncWindowPicks()
-  })
+    clearPickButton.addEventListener('click', () => {
+      clearWindowPick()
+      syncWindowPicks()
+    })
+  }
 
   /**
    * 切到某一枚标签（左栏行尾的「打开」）。
@@ -1933,15 +1867,6 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
 
   // ———————————————— 按钮 ————————————————
 
-  /**
-   * 左栏那枚两档控件。
-   *
-   * 点击不是「命令」而是「换一档」，所以两个按钮各管自己那一档；当前档由 `applyMode()` 标出来。
-   */
-  for (const button of element.querySelectorAll<HTMLButtonElement>('.mode')) {
-    button.addEventListener('click', () => void setMode(button.dataset.mode as Mode))
-  }
-
   // 两栏互相搬东西**只有拖拽这一条路**（见 docs/design.md 七）：没有可点版本，所以这里没有按钮。
   // 好处是「一次搬多少」这件事根本不存在——拖哪一行就搬哪一行，不用为搬的单位再定一套规则。
 
@@ -1952,8 +1877,8 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   // 「存过去」写的是**当前展示的这一层**，不是某个固定的起点：右栏是一个可导航的浏览器，
   // 「站在哪儿就往哪儿存」才说得通。书签树的根不接受写入，用 `isWritable()` 挡住。
   saveButton.addEventListener('click', () => {
-    const parentId = archive.currentFolderId()
-    if (archive.isWritable()) void writeInto(parentId, keptWindowChildren())
+    const archive = transferArchive()
+    if (archive?.isWritable()) void writeInto(archive, archive.currentFolderId(), keptWindowChildren())
   })
 
   // 两个打开入口按「这一次要开到哪里」分：当前窗口 / 新窗口。
@@ -1966,11 +1891,13 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   return {
     element,
     refresh,
-    // 两栏的导航都暴露出来，但**方向不同**：右栏那个一直有效，
-    // 左栏那个在窗口档下没有意义（它那时装的是标签），所以 `navigateToLeft` 会先切档。
-    navigateTo: archive.navigateTo,
-    navigateToLeft,
-    currentFolderId: () => archive.currentFolderId(),
-    leftFolderId: () => leftArchive.currentFolderId()
+    navigateTo,
+    showCurrentWindow: (side) => {
+      if (!flags.busy) setMode(side, 'window')
+    },
+    currentFolderId: (side) => {
+      const pane = panes[side]
+      return pane.mode === 'archive' ? pane.archive.currentFolderId() : ''
+    }
   }
 }

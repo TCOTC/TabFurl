@@ -22,12 +22,20 @@ export interface AppEvents {
    * **必须带上哪一栏**：F7 之后两栏都是可导航的收藏夹，同一个意图在两栏里落地的地方不一样。
    */
   folderChosen(folderId: string, side: PaneSide): Promise<void>
+  /** 收藏栏的固定入口：切换这一栏到当前窗口。 */
+  currentWindowChosen(side: PaneSide): void
+  /** 收藏栏同步这一栏的固定入口状态。 */
+  windowViewChanged(side: PaneSide, visible: boolean): void
   /** 收藏列表本身变了（增、删、排序），面板可能要重算落点。 */
   favoritesChanged(): Promise<void>
 }
 
 /** 主界面左右两栏。 */
 export type PaneSide = 'left' | 'right'
+
+export function windowPanePrefix(side: PaneSide): string {
+  return side === 'left' ? 'window' : 'right-window'
+}
 
 export type StatusKind = 'ok' | 'error'
 

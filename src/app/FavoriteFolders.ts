@@ -1,7 +1,7 @@
 import {getBookmarksBarId, getNodePath} from '../shared/bookmarks'
 import {loadSettings, updateSettings} from '../shared/settings'
 import {escapeHtml} from '../shared/tile'
-import {errorText, q, setStatus, type AppEvents} from './dom'
+import {errorText, q, setStatus, windowPanePrefix, type AppEvents, type PaneSide} from './dom'
 import {createFolderPicker, type FolderPicker} from './FolderPicker'
 import {STAR_ICON, plusIcon} from './icons'
 
@@ -13,9 +13,6 @@ import {STAR_ICON, plusIcon} from './icons'
  * 「从网页拖来的链接」或「一条标签」。用一个自己的类型，别处谁都不认，只有这里认。
  */
 const CHIP_DRAG_TYPE = 'application/x-tabfurl-favorite'
-
-/** 一块 chip 栏属于哪一栏。它决定「收藏这一层」读谁、跳转发给谁。 */
-export type PaneSide = 'left' | 'right'
 
 /** 一个收藏。只有 id 是存储里的，标题与路径每次现读（书签可以改名、可以被挪走）。 */
 export interface FavoriteEntry {
@@ -138,10 +135,11 @@ export function createFavoriteStore(events: AppEvents): FavoriteStore {
  * 而收藏只是**快捷方式**、不是边界）。
  *
  * 两栏各有一条（F7），但渲染的是 `store` 里**同一份数据**——在这一条上排序，另一条跟着变。
- * 各自不同的只有「我这一栏正站在哪」（`currentFolderId`）。两条路（☆ 与 ＋）都走 `store.add()`。
+ * 两栏第一项都是「当前窗口」，不参与书签收藏的保存、删除和排序。
  */
 export interface FavoriteBar {
   readonly element: HTMLElement
+  setWindowActive(active: boolean): void
 }
 
 export function createFavoriteBar(
@@ -158,8 +156,13 @@ export function createFavoriteBar(
   const id = (suffix: string): string => `${side === 'left' ? 'left-fav' : 'fav'}-${suffix}`
   element.innerHTML = `
     <div class="favs-bar__row">
-      <div class="favs" id="${id('list')}" role="list" aria-label="收藏的文件夹"></div>
-      <button type="button" class="btn btn--ghost btn--icon" id="${id('add-current')}"
+      <nav class="favs favs-nav" id="${id('list')}" aria-label="${side === 'left' ? '左栏收藏' : '右栏收藏'}">
+        <span class="chip chip--fixed">
+          <button type="button" class="chip__go" id="${id('window')}" aria-controls="${windowPanePrefix(side)}-view"
+                  aria-current="${side === 'left'}">当前窗口</button>
+        </span>
+      </nav>
+      <button type="button" class="btn btn--ghost btn--icon" id="${id('add-current')}" ${side === 'left' ? 'hidden' : ''}
               title="收藏本栏当前这一层" aria-label="收藏本栏当前这一层">${STAR_ICON}</button>
       <button type="button" class="btn btn--ghost btn--icon" id="${id('add-pick')}"
               title="从书签栏里挑一层收藏" aria-label="从书签栏里挑一层收藏">${plusIcon()}</button>
@@ -167,9 +170,13 @@ export function createFavoriteBar(
     <p class="status" id="${id('status')}" hidden></p>
   `
 
-  const list = q<HTMLDivElement>(element, `#${id('list')}`)
+  const list = q<HTMLElement>(element, `#${id('list')}`)
+  const windowButton = q<HTMLButtonElement>(list, `#${id('window')}`)
+  const windowChip = q<HTMLElement>(list, '.chip--fixed')
+  const starButton = q<HTMLButtonElement>(element, `#${id('add-current')}`)
   const plusButton = q<HTMLButtonElement>(element, `#${id('add-pick')}`)
   const status = q<HTMLParagraphElement>(element, `#${id('status')}`)
+  windowButton.addEventListener('click', () => events.currentWindowChosen(side))
 
   /**
    * 选择器是**独立组件**（`FolderPicker.ts`）：它有自己的搜索词与高亮项状态，
@@ -252,30 +259,35 @@ export function createFavoriteBar(
   function renderChips(entries: readonly FavoriteEntry[]): void {
     // 两处签名都用 `JSON.stringify` 拼，**不自己定分隔符**（见 `docs/design.md` 八「内容没变就别重建 DOM」）：
     // 手写分隔符隐含「内容里不会出现这个字符」，而文件夹名里什么字符都可能有。
-    const signature = JSON.stringify(entries.map((entry) => [entry.id, entry.title]))
+    const signature = JSON.stringify(entries)
     if (signature === lastChips) return
     lastChips = signature
     // `lastOrder` 必须与 `persistOrder()` 里的比较**用同一种拼法**，否则那个守卫永远不成立
     //（每次拖动结束都会白白写一次存储）。两边都从这一份 id 数组算出。
     lastOrder = JSON.stringify(entries.map((entry) => entry.id))
 
+    // 只替换书签快捷方式，固定入口的焦点和 DOM 位置都保留。
+    while (windowChip.nextSibling) windowChip.nextSibling.remove()
     if (entries.length === 0) {
-      // 提示和两个入口同行，保持简短，避免空栏也需要横向滚动。
-      list.innerHTML = '<span class="favs__empty">还没有收藏。</span>'
+      list.insertAdjacentHTML('beforeend', `
+        <span class="chip chip--fixed">
+          <button type="button" class="chip__go" data-bookmarks-bar>书签栏</button>
+        </span>`)
       return
     }
 
-    list.innerHTML = entries
+    const chips = entries
       .map(
         (entry) => `
         <span class="chip" draggable="true" data-chip="${escapeHtml(entry.id)}"
               title="${escapeHtml(entry.path)}">
           <button type="button" class="chip__go" data-goto-chip="${escapeHtml(entry.id)}">${escapeHtml(entry.title)}</button>
           <button type="button" class="chip__x" data-remove-chip="${escapeHtml(entry.id)}"
-                  title="不再收藏">×</button>
+                  aria-label="取消收藏：${escapeHtml(entry.title)}" title="不再收藏">×</button>
         </span>`
       )
       .join('')
+    list.insertAdjacentHTML('beforeend', chips)
   }
 
   /** 从状态里重画这一条（状态变了、或拖动落盘之后）。 */
@@ -326,9 +338,22 @@ export function createFavoriteBar(
       return
     }
 
+    if (target.closest('[data-bookmarks-bar]')) {
+      void openBookmarksBar()
+      return
+    }
+
     if (target.closest(`#${id('add-current')}`)) void addCurrent()
     if (target.closest(`#${id('add-pick')}`)) void picker.toggle(plusButton)
   })
+
+  async function openBookmarksBar(): Promise<void> {
+    try {
+      await events.folderChosen(await getBookmarksBarId(), side)
+    } catch (error) {
+      setStatus(status, errorText(error), 'error')
+    }
+  }
 
   list.addEventListener('dragstart', (event) => {
     const chip = (event.target as HTMLElement).closest<HTMLElement>('[data-chip]')
@@ -364,5 +389,11 @@ export function createFavoriteBar(
     void persistOrder()
   })
 
-  return {element}
+  return {
+    element,
+    setWindowActive(active) {
+      windowButton.setAttribute('aria-current', String(active))
+      starButton.hidden = active
+    }
+  }
 }

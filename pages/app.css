@@ -1,5 +1,5 @@
 /*
- * 主界面：「当前窗口 ⇄ 收藏夹」两栏，两条 chip 栏各挂在两栏**表头里**（与标题同一行）。
+ * 主界面：「当前窗口 ⇄ 收藏夹」两栏，顶部是各自的收藏栏。
  * 外壳、宽度、留白与尺度都在 base.css 的 `.app` 里，这里只写这一页特有的部分。
  */
 
@@ -11,15 +11,18 @@
   min-height: 0;
 }
 
+/*
+ * 收藏列表超出一行时横向滚动，添加按钮保持可见。
+ */
 .favs-bar {
   position: relative;
 }
 
-/* 收藏夹与两个入口保持同一行。空间不足时只滚动 chip 列表，选择器不受裁剪。 */
 .favs-bar__row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2);
+  min-height: var(--head-min);
 }
 
 .favs-bar__row > .btn {
@@ -50,13 +53,6 @@
   background: color-mix(in srgb, var(--text-muted) 85%, var(--bg)) padding-box;
 }
 
-.favs__empty {
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  padding-block: var(--space-1);
-  white-space: nowrap;
-}
-
 /*
  * 一个收藏文件夹：标题与 × 两个按钮包在一个可拖的盒子里（一个按钮里再嵌一个按钮是非法 HTML，
  * 浏览器会拆开它，然后两次点击都变成「跳过去」）。
@@ -75,8 +71,12 @@
   overflow: hidden;
 }
 
-.chip:active {
+.chip[draggable]:active {
   cursor: grabbing;
+}
+
+.chip--fixed {
+  cursor: default;
 }
 
 .chip__go {
@@ -93,9 +93,14 @@
   cursor: pointer;
 }
 
-.chip__go:hover {
+.chip__go:hover,
+.chip__go[aria-current="true"] {
   background: var(--accent-soft);
   color: var(--accent-strong);
+}
+
+.chip__go[aria-current="true"] {
+  font-weight: 600;
 }
 
 .chip__x {
@@ -205,15 +210,6 @@
   font-size: var(--text-xs);
 }
 
-/*
- * 刷新按钮钉在那一行的**右端**，不紧跟全选框文字（那行文字的长度会变：
- * `已全选 3 个标签页` ↔ `已选 2 / 127 个标签页` → 紧跟就会左右滑）。
- * 只有窗口栏用这条规则；收藏夹栏的刷新按钮紧跟书签管理器按钮。
- */
-#window-refresh-btn {
-  margin-left: auto;
-}
-
 /* 内联 SVG 图标：字形做图标时各平台画得不一样，所以自己画，尺寸也由自己定。 */
 .icon {
   display: block;
@@ -246,64 +242,20 @@
 }
 
 /*
- * 两栏都是收藏夹时中间那一列没了（`applyMode()` 把整列藏起来）→ 轨道从三条收到两条。
+ * 两栏显示同一类型时中间那一列没了（`applyMode()` 把整列藏起来）→ 轨道从三条收到两条。
  * 不收的话剩下两个 `auto` 轨道会各占一格 `gap`（两栏之间白多出 16px，而中间什么都没有）。
  */
-.split--archive {
+.split--matching {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
 /*
- * 左栏那一枚两档控件（`当前窗口 | 收藏夹`）。是**同一件事的两种取值** → 一枚分段控件，
- * 不是两个并列按钮（那样会被读成两条命令，而它们互斥——界面上不存在「同时点两个」）。
- * 圆角按「套盒子」写：外圆角 = 内圆角 + 内边距（各写一个值的话内块会顶到外框弧线上）。
- */
-.modes {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-}
-
-.mode {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-1) var(--space-3);
-  border: 0;
-  border-radius: calc(var(--radius-sm) - 2px);
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--text-md);
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.mode:hover:not(.is-active) {
-  color: var(--text);
-}
-
-/* 当前那一档：底色抬起来表示「已选中」，与旁边那档形成明暗差。 */.mode.is-active {
-  background: var(--bg-elevated);
-  color: var(--text);
-}
-
-.mode:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-/*
- * 左栏的两块内容（「当前窗口」那一份与「收藏夹」那一份）。
+ * 每栏的两块内容（「当前窗口」与「收藏夹」）。
  * **`[hidden]` 必须显式写出来**：它是浏览器默认样式表里的 `display: none`，而上面那条是作者样式、
  * 优先级更高——不补这句，两块会同时显示、上下搓在一起。
  * 用一层壳子而不是直接藏两个 `.box`：`.col` 的子项是「全选框那一行 + 框」一整套，少一层就没法整块换掉。
  */
-.left-view {
+.pane-view {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -311,7 +263,7 @@
   min-height: 0;
 }
 
-.left-view[hidden] {
+.pane-view[hidden] {
   display: none;
 }
 
@@ -321,50 +273,7 @@
   gap: var(--space-3);
   min-height: 0;
   /* 同一件事的防御写法：grid 子项的自动最小尺寸不该参与定宽。 */
-  min-width: 0;}
-
-/*
- * 表头：标题在左，chip 栏跟在右边。
- *
- * **两栏表头必须一样高**：下面各是一个列表框，两个框的顶边要对齐。内容本身不一样高
- *（左栏两档控件、右栏标题 + chip），实测差 9px，而那 9px 会一直传到下面。
- * 所以给下限而不是写死高度（多出几像素在 36px 这个尺度上看不出来）。
- * `flex-wrap: wrap` + `align-items: center`：收藏栏可以整体移到标题下方，
- * 但栏内的 chip 与两个按钮始终同行。
- */
-.col__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
   min-width: 0;
-  min-height: var(--head-min);
-}
-
-.col__title {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  gap: var(--space-2);
-  margin: 0;
-  font-size: var(--text-md);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-/*
- * chip 栏在表头里的位置。它**不抢宽度**（`flex: 0 1 auto` + `min-width: 0`）：
- * chip 多的时候由列表横向滚动，不把标题或两个按钮挤到看不见。
- */
-.favs-host {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.col__head .muted {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /*
@@ -425,7 +334,7 @@
 }
 
 .box__bar > .path {
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 .box__bar > .row {
@@ -582,11 +491,29 @@
   font-size: var(--text-xs);
 }
 
+.path__item {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.path__count,
+.path__sep {
+  flex: none;
+}
+
+.path__count {
+  margin-inline-start: var(--space-1);
+}
+
 .path__label,
 .path__link {
+  min-width: 0;
   padding: 0 var(--space-1);
   border: 0;
   border-radius: var(--space-1);
+  overflow-wrap: anywhere;
 }
 
 .path__label {
@@ -601,9 +528,11 @@
   cursor: pointer;
 }
 
-.path__link:hover {
+.path__link:hover,
+.path__link:focus-visible {
   background: var(--accent-soft);
   color: var(--accent-strong);
+  text-decoration: underline;
 }
 
 .path__link:focus-visible {
@@ -782,6 +711,10 @@
   line-height: 1;
 }
 
+.split--reversed .move__arrow {
+  transform: scaleX(-1);
+}
+
 /* 加号与箭头占同一个大小，几个按钮的图标才会对齐。 */
 .move__icon {
   display: block;
@@ -801,9 +734,7 @@
   min-height: 1lh;
 }
 
-/*
- * 「扩展程序」推到状态行的右端（整页的右下角）。
- */
+/* 「扩展程序」推到状态行的右端（整页的右下角）。 */
 #extensions-btn {
   margin-left: auto;
 }

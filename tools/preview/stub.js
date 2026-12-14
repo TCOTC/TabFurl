@@ -252,8 +252,8 @@ Object.defineProperty(window, 'chrome', {
   writable: true
 })
 
-// 左栏的四个标签：一个分组的三枚（其中一枚是**浏览器内部页面**，界面会跳过它）+ 一枚散装。
-// 第 3 枚故意**不带 status 字段**，验证缺字段时按「已加载」处理；第 4 枚是活动标签（不给「释放」）。
+// 左栏的四个标签：分组内有两枚普通标签和一枚内部页面，组外有一枚活动标签。
+// 未填写 status 的标签用来验证缺字段时按「已加载」处理。
 window.__tabs = [
   {id: 1, index: 0, windowId: 7, title: '工作 A', url: 'https://a.example/', pinned: false, groupId: 100, active: false},
   {id: 2, index: 1, windowId: 7, title: 'x.com 的某条推文', url: 'https://x.com/a/status/1', pinned: false, groupId: 100, active: false, status: 'unloaded'},
@@ -306,7 +306,9 @@ window.__fire = {
     return next
   }
 }
-window.__path = () => document.querySelector('#archive-path').textContent.replace(/\s+/g, ' ').trim()
+window.__path = () => [...document.querySelectorAll('#archive-path :is(.path__link, .path__sep, .path__label)')]
+  .map((part) => part.textContent)
+  .join('')
 window.__enter = (title) => {
   const row = [...document.querySelectorAll('#archive-list [data-enter-folder]')]
     .find((el) => el.querySelector('.item__title')?.textContent === title)

@@ -105,13 +105,6 @@ export interface ArchivePane {
   /** 这一层里「被选中、会被打开」的书签枚数。 */
   keptCount(): number
   /**
-   * 这一层里「会被看见的东西」有多少：子文件夹可以进去，书签可以打开，分隔线两样都不是。
-   *
-   * 面板拿它去写左栏表头那**唯一一枚**胸章（那一枚两档共用一个，见 `TransferPanel`）。
-   * 右栏自己有胸章，所以它不用这个方法。
-   */
-  count(): number
-  /**
    * 这一条现在挂在哪一层。
    *
    * 批量搬运时用它判「它本来就在目的地那一层」——那种情况不该再 `move` 一次：
@@ -178,7 +171,7 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
    */
   const archiveBox = archiveList.closest<HTMLElement>('.box') ?? archiveList
 
-  const archiveCount = root.querySelector<HTMLSpanElement>(id('count'))
+  const archiveCount = q<HTMLSpanElement>(root, id('count'))
   const archivePath = q<HTMLElement>(root, id('path'))
   const archiveNote = q<HTMLParagraphElement>(root, id('note'))
 
@@ -513,18 +506,18 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     const signature = JSON.stringify(viewPath.map((node) => [node.id, node.title]))
     if (signature !== lastPathSignature) {
       lastPathSignature = signature
-      archivePath.innerHTML = viewPath.length === 0
-        ? '<span class="muted">还没落到任何一层</span>'
-        : viewPath
-            .map((node, index) => {
-              const label = escapeHtml(node.title)
-              if (index === viewPath.length - 1) {
-                return `<span class="path__label" aria-current="location">${label}</span>`
-              }
-              return `<button type="button" class="path__link"
-                              data-goto-folder="${escapeHtml(node.id)}">${label}</button>`
-            })
-            .join('<span class="path__sep">/</span>')
+      const current = viewPath.at(-1)
+      const ancestors = viewPath.slice(0, -1).map((node) => `
+        <span class="path__item">
+          <button type="button" class="path__link" data-goto-folder="${escapeHtml(node.id)}">${escapeHtml(node.title)}</button>
+          <span class="path__sep" aria-hidden="true">/</span>
+        </span>`).join('')
+      const label = current
+        ? `<span class="path__label" aria-current="location">${escapeHtml(current.title)}</span>`
+        : '<span class="path__label">还没落到任何一层</span>'
+      archivePath.innerHTML = `${ancestors}<span class="path__item">${label}</span>`
+      // 和当前层同组，让路径换行时计数仍跟在最后一段旁边。
+      archivePath.lastElementChild?.append(archiveCount)
     }
 
     // 根上写入入口都是灰的，说清原因与退路（否则看着像「到了这里啥也干不了」）。
@@ -548,8 +541,7 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     //（空文件夹、书签树根），每一条都得把它算一遍，否则从「选中了一批」的层走到空层时它还会留着。
     clearPickButton.classList.toggle('is-slot-hidden', picks.size === 0)
     // 胸章数「这一层里能干活的东西」：子文件夹可以进去，书签可以打开。分隔线两样都不是。
-    // **这一栏可以没有胸章**（左栏那个实例）：它的两档共用一枚，而那枚归面板管（见 `count()`）。
-    if (archiveCount) archiveCount.textContent = String(countValue(archiveChildren))
+    archiveCount.textContent = String(countValue(archiveChildren))
 
     if (!viewFolderId) {
       archiveList.innerHTML =
@@ -1272,7 +1264,6 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     currentFolderTitle: () => viewPath.at(-1)?.title ?? '',
     keptCount: () =>
       splitPicked(archiveBookmarkIds(archiveChildren), picks.snapshot(), parentById).picked.length,
-    count: () => countValue(archiveChildren),
     excludedFromPick: () =>
       new Set(splitPicked(archiveBookmarkIds(archiveChildren), picks.snapshot(), parentById).excluded),
     reload: refresh,
