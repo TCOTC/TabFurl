@@ -2,6 +2,16 @@ import {isOpenableBookmark, openableBookmarks} from '../shared/bookmarks'
 import type {ArchiveRow} from './archiveRows'
 
 /**
+ * 收藏夹栏允许作为点选目标的行。
+ *
+ * 点选表达的是「选中收藏夹树中的条目」，不是「这个条目是否能被打开」。
+ * 因此分隔线、间隔、深层节点与空文件夹也都能参与 Ctrl / Shift 选区。
+ */
+export function isPickableRow(row: ArchiveRow): boolean {
+  return row.kind === 'node'
+}
+
+/**
  * 这一行能不能被「打开」那一档点选。
  *
  * 与 `archiveBookmarkIds()` / `restoreFolder` 同口径：散装书签与直属子文件夹里的书签

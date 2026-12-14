@@ -45,7 +45,7 @@ import {
 import {archiveBookmarkIds, countValue} from './archiveCounts'
 import {canDropTo, dropTargetId} from './archiveDrop'
 import {archiveRowMarkup, type MarkupContext} from './archiveMarkup'
-import {isOpenableRow, pickOwnerOf, rangeBetween, splitPicked} from './archivePick'
+import {isPickableRow, pickOwnerOf, rangeBetween, splitPicked} from './archivePick'
 import {flattenArchive, type ArchiveRow} from './archiveRows'
 import {openBookmarkDialog} from './BookmarkDialog'
 import {createPickSet} from './pickSet'
@@ -411,13 +411,18 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
    *
    * **三块列表用的是同一个实现**（`pickSet.ts`），这里只交代三件本栏特有的事：
    * 谁是谁的容器（书签树的父链）、Shift 范围按什么顺序取（可见行，展开的子级也在范围里）、
-   * 这一档哪些行点得动（「打开」档只认会被打开的行）。选中集、归约、三种手势全在那一份里。
+   * 这一档哪些行点得动（收藏夹树中的节点都能选）。选中集、归约、三种手势全在那一份里。
    */
   const picks = createPickSet({
     parentOf: (id) => parentById.get(id),
     rangeTo: (from, to) => rangeBetween(archiveRows, from, to),
-    // 更深层的书签 / 空文件夹 / 记号在「打开」档下点了也什么都开不了 → 让它们亮起来就是假话。
-    selectable: (id) => pickScope === 'all' || pickableIds().has(id)
+    // 点选的是收藏夹树条目，不是「打开」清单；所有节点都要能作为 Ctrl / Shift 选区的一部分。
+    selectable: (id) => {
+      const row = archiveRows.find((candidate) =>
+        candidate.kind === 'node' && candidate.node.id === id
+      )
+      return row !== undefined && isPickableRow(row)
+    }
   })
 
   /** 这一栏的多选范围（窗口档只管「打开」，收藏夹档要能搬任意层级）。 */
@@ -433,20 +438,6 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     clearPick()
     renderArchive()
     deps.onStateChanged()
-  }
-
-  /**
-   * 现在能被点选的节点 id（`'open'` 档下就是这些）。
-   *
-   * 每次点选算一份：`archiveRows` 最多一万行，而点一下本来就要重绘。
-   */
-  function pickableIds(): Set<string> {
-    const out = new Set<string>()
-    for (const row of archiveRows) {
-      if (row.kind !== 'node') continue
-      if (isOpenableRow(row)) out.add(row.node.id)
-    }
-    return out
   }
 
   /**

@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  isPickableRow,
   isOpenableRow,
   isWithinPick,
   pickOwnerOf,
@@ -71,6 +72,24 @@ test('isOpenableRow：内部页面与记号都不能点选（点了也打不开�
   }
   assert.equal(isOpenableRow(nodeRow(internal)), false)
   assert.equal(isOpenableRow(nodeRow(separator)), false)
+})
+
+test('isPickableRow：收藏夹树中的所有节点都能点选，不按是否能打开限制', () => {
+  const separator: BookmarkNode = {
+    id: 's',
+    title: '',
+    url: 'https://separator.mayastudios.com/index.php'
+  }
+  const gap: BookmarkNode = {
+    id: 'g',
+    title: '',
+    url: 'https://separator.mayastudios.com/index.php?t=horz'
+  }
+  const internal: BookmarkNode = {id: 'i', title: 'discards', url: 'chrome://discards/'}
+  assert.equal(isPickableRow(nodeRow(separator)), true)
+  assert.equal(isPickableRow(nodeRow(gap)), true)
+  assert.equal(isPickableRow(nodeRow(internal)), true)
+  assert.equal(isPickableRow({kind: 'empty', depth: 0}), false)
 })
 
 test('isWithinPick：点选文件夹等于选中整棵子树，后代不必自己再进集合', () => {
