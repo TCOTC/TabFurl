@@ -36,7 +36,7 @@ function tab(over: Partial<TabSnapshot> = {}): TabSnapshot {
 const count = (haystack: string, needle: string): number => haystack.split(needle).length - 1
 
 test('countLabel：半角括号 + 一个空格（全角括号在中文字体里占满一格，看着发虚）', () => {
-  assert.equal(countLabel('存过去', 3), '存过去 (3)')
+  assert.equal(countLabel('收藏', 3), '收藏 (3)')
   assert.equal(countLabel('打开', 0), '打开 (0)')
 })
 

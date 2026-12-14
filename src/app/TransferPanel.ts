@@ -181,6 +181,8 @@ function windowColumnMarkup(side: PaneSide, hidden = false): string {
   `
 }
 
+const SAVE_LABEL = '收藏'
+
 const TEMPLATE = `
   <div class="split" id="split">
     <section class="col" id="left-col" aria-label="左栏">
@@ -194,7 +196,7 @@ ${archiveColumnMarkup('left-archive')}
     <div class="mid" id="mid">
       <button type="button" class="btn btn--primary btn--move" id="save-btn" disabled>
         <span class="move__arrow">→</span>
-        <span id="save-label">存过去</span>
+        <span id="save-label">${SAVE_LABEL}</span>
       </button>
       <button type="button" class="btn btn--move" id="open-btn" disabled
               title="在当前窗口打开选中的内容">
@@ -210,7 +212,7 @@ ${archiveColumnMarkup('left-archive')}
         「打开不建分组」作用于上面两个打开按钮（不建标签分组）。
         它是一个**修饰**而不是一个入口：分成两个按钮就会出现「哪两个是同一件事」的疑问，
         而它本来就可以用在当前窗口与新窗口两种情况上。
-        文案带上「打开」是因为它与上面那个「存过去」无关——只写「不建分组」会被读成也管保存。
+        文案带上「打开」是因为它与上面那个「收藏」无关——只写「不建分组」会被读成也管保存。
       -->
       <label class="check" id="no-group-host">
         <input type="checkbox" id="no-group-check" />
@@ -254,7 +256,7 @@ ${archiveColumnMarkup('archive')}
  * 两栏装的是**同一个东西的两侧**：左边是活会话（当前窗口，标签还住在浏览器里），
  * 右边是已落盘的（收藏夹里的文件夹与散装书签）。两者同形——都是有序的「分组 | 标签」序列——所以：
  *
- * - 「存过去」与「打开」会把左栏或右栏**当前选中**的内容整体送过去；
+ * - 「收藏」与「打开」会把左栏或右栏**当前选中**的内容整体送过去；
  * - 拖拽是同一件事的**精确版**：拖一条标签就只存这一条，落在哪个文件夹行上就进哪个文件夹；
  *   拖一行**选中的**标签就是整批（载荷 `{kind: 'tabs'}`，见 `windowDragIdsOf`）；
  * - 没有会话层：每次保存都是往当前展示的那一层里**追加**，不做去重，同名文件夹也不合并。
@@ -301,7 +303,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
       lastWrite = {folderIds: result.folderIds, bookmarkIds: result.bookmarkIds}
     },
     favoriteIds: () => favoriteFolderIds,
-    // 换层或选择变了时重算中间那一列（存过去的提示、「打开 / 移动 (N)」）。
+    // 换层或选择变了时重算中间那一列（收藏的提示、「打开 / 移动 (N)」）。
     onStateChanged: () => updateButtons()
   }
   function createPane(side: PaneSide, mode: Mode, archivePrefix: string) {
@@ -358,11 +360,12 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   }
 
   // 刷新放在各视图工具栏的末尾。
+  const archiveRefreshLabel = '重新读取书签树'
   for (const [actionsId, buttonId, label] of [
     ['window-all-host', 'window-refresh-btn', '重新读取当前窗口的标签页'],
     ['right-window-all-host', 'right-window-refresh-btn', '重新读取当前窗口的标签页'],
-    ['archive-actions', 'archive-refresh-btn', '重新读取书签树'],
-    ['left-archive-actions', 'left-refresh-btn', '重新读取左栏这一层']
+    ['archive-actions', 'archive-refresh-btn', archiveRefreshLabel],
+    ['left-archive-actions', 'left-refresh-btn', archiveRefreshLabel]
   ] as const) {
     q<HTMLDivElement>(element, `#${actionsId}`).append(makeRefreshButton(buttonId, label))
   }
@@ -502,7 +505,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
    * 「这批会被存下去」的那份窗口快照。
    *
    * **不自己遍历**：把「没选中的」交给 `shared/capture.ts` 的 `selectTabs()`，再走与渲染同一个
-   * `planWindowChildren()`——自己再写一遍过滤就多一处分叉的机会（`存过去 (N)` 与实际存下的枚数、
+   * `planWindowChildren()`——自己再写一遍过滤就多一处分叉的机会（`收藏 (N)` 与实际存下的枚数、
    * 写入顺序三者都会各自漂）。排除集是**临时的**（由选中集现算），左栏那份状态仍是选中集。
    *
    * 整组被选中时组内全部标签都算选中（与收藏夹里「选中文件夹 = 选中整棵子树」一致）。
@@ -529,7 +532,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     return pickWindowChildren(windowChildren, ownPickedTabIds(), ownPickedGroupKeys())
   }
 
-  /** 「存过去 (N)」的那个 N。与 `keptWindowChildren()` 出自同一份数据。 */
+  /** 「收藏 (N)」的那个 N。与 `keptWindowChildren()` 出自同一份数据。 */
   function keptTabCount(): number {
     return countSnapshotTabs(keptSnapshot())
   }
@@ -702,7 +705,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   /**
    * 中间那一列的可用状态与计数。
    *
-   * 「存过去 / 打开 / 新窗口 / 撤销」随窗口视图显示，切回去时数字已经就绪。
+   * 「收藏 / 打开 / 新窗口 / 撤销」随窗口视图显示，切回去时数字已经就绪。
    *
    * 收藏夹实例自己那几枚（新建文件夹 / 记号 / 全部展开 / 管理器）不在这里，
    * 由 `ArchivePane.updateButtons()` 管：合成一个函数会让「谁的按钮在谁手里」变成猜谜。
@@ -715,7 +718,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     const count = String(allWindowTabs().length)
     for (const pane of bothPanes) pane.windowCount.textContent = count
 
-    saveLabel.textContent = countLabel('存过去', keptTabs)
+    saveLabel.textContent = countLabel(SAVE_LABEL, keptTabs)
     openLabel.textContent = countLabel('打开', keptBookmarks)
     openWindowLabel.textContent = countLabel('新窗口', keptBookmarks)
     // 落点写在按钮自己的提示里：写入目标是「当前展示的这一层」，而那一层远在右栏里侧的路径行里，
@@ -1874,7 +1877,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   // 按钮的 disabled / 文案都得按当前状态算一遍。
   applyMode()
 
-  // 「存过去」写的是**当前展示的这一层**，不是某个固定的起点：右栏是一个可导航的浏览器，
+  // 「收藏」写的是**当前展示的这一层**，不是某个固定的起点：右栏是一个可导航的浏览器，
   // 「站在哪儿就往哪儿存」才说得通。书签树的根不接受写入，用 `isWritable()` 挡住。
   saveButton.addEventListener('click', () => {
     const archive = transferArchive()

@@ -652,7 +652,7 @@
 
 /*
  * 中间那列：按钮等宽。`align-items: stretch` 让每个按钮宽度等于这一列（grid `auto` 轨道取最宽那个
- * 按钮的 max-content）→ 天然一样宽。但光靠这个不够：按钮文字带计数（`存过去 (123)`），位数一变
+ * 按钮的 max-content）→ 天然一样宽。但光靠这个不够：按钮文字带计数（`收藏 (123)`），位数一变
  * max-content 就变、整列跟着抖 → `--move-btn-min` 再给一个「装得下三位数」的下限。
  */
 .mid {
@@ -675,7 +675,7 @@
 }
 
 /*
- * 「存过去」与下面两个打开按钮之间拉开一道：它们是两个方向（往收藏夹送 / 从收藏夹取），
+ * 「收藏」与下面两个打开按钮之间拉开一道：它们是两个方向（往收藏夹送 / 从收藏夹取），
  * 等距排下来看着像一个整体，而中间那条分界很重要。间隔比 `.mid` 的 `gap` 大一档。
  */
 #save-btn {
@@ -824,6 +824,11 @@
   border-radius: 6px;
 }
 .marker-menu:popover-open { display: grid; gap: 2px; }
+.marker-menu > hr {
+  margin: var(--space-1) 0;
+  border: 0;
+  border-top: 1px solid var(--border-strong);
+}
 
 .drag-preview {
   position: fixed;

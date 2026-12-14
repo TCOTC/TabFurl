@@ -90,7 +90,7 @@ pnpm preview:serve --tree "$env:TEMP/tree.json"
 | 面包屑 | `书签/书签栏/常用` |
 | 右栏路径末尾的 `#archive-count` | `2` |
 | `.favs-nav .chip` 数 | `8`（两栏各 3 个收藏文件夹，两个列表的首项均为固定的「当前窗口」） |
-| `#save-label` / `#open-label` | `存过去 (0)` / `打开 (0)`（两侧默认都不选） |
+| `#save-label` / `#open-label` | `收藏 (0)` / `打开 (0)`（两侧默认都不选） |
 | `__calls.bookmarks` / `__calls.tabs` | `0` / `0`（加载界面不写任何东西） |
 
 行尾三档也能一眼验：`工作 A` 给「释放」（`status` 缺省按 `complete` 处理、非活动），

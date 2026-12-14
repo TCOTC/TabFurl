@@ -100,7 +100,7 @@ export interface ArchivePane {
   isWritable(): boolean
   /** 当前站在哪一层（空串 = 还没落到任何一层）。 */
   currentFolderId(): string
-  /** 当前这一层的名字（面包屑最后那一段），写进「存过去」的悬停提示里。 */
+  /** 当前这一层的名字（面包屑最后那一段），写进「收藏」的悬停提示里。 */
   currentFolderTitle(): string
   /** 这一层里「被选中、会被打开」的书签枚数。 */
   keptCount(): number
@@ -450,10 +450,13 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     if (target.closest('input, button, a, [data-rename-input]')) return false
     const row = target.closest<HTMLElement>('[data-node-id]')
     const id = row && archiveList.contains(row) ? row.dataset.nodeId : undefined
-    if (!picks.click({id, shift: event.shiftKey, toggle: event.ctrlKey || event.metaKey})) {
+    const toggle = event.ctrlKey || event.metaKey
+    const previousSize = picks.size
+    if (!picks.click({id, shift: event.shiftKey, toggle})) {
       return false
     }
-    applyPickChanged()
+    // 普通点击只会保留或清空选区。选区没变时保留原来的 DOM，让浏览器能在行上派发双击。
+    if (event.shiftKey || toggle || picks.size !== previousSize) applyPickChanged()
     return true
   }
 
@@ -871,7 +874,8 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
 
     const openButton = target.closest<HTMLButtonElement>('[data-open]')
     if (openButton?.dataset.open) {
-      void openBookmarkNow(openButton.dataset.open)
+      const url = bookmarkUrl(openButton.dataset.open)
+      if (url) void openBookmarkTabs([url])
       return
     }
 
@@ -905,36 +909,48 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     )
   }
 
-  /**
-   * 点「打开」把这一条开成一枚活动标签。
-   *
-   * 与拖到窗口里不同：拖过去是「把它放进这一批里」，所以不抢焦点（`active: false`）；
-   * 而点「打开」就是「我现在要看它」，所以让它成为当前标签。
-   *
-   * 内部页面（`chrome://` 等）先挡掉：Chrome 不允许扩展打开它们，
-   * 不挡的话用户看到的是 API 抛出的原始错误（实测 `chrome://discards/` 这类书签在收藏夹里是存在的）。
-   */
-  async function openBookmarkNow(id: string): Promise<void> {
-    const url = bookmarkUrl(id)
-    if (!url) return
-    try {
-      await chrome.tabs.create({url, active: true})
+  /** 前台打开时只激活第一个成功创建的标签，避免多选时来回切换。 */
+  async function openBookmarkTabs(urls: readonly string[], activate = true): Promise<void> {
+    let opened = 0
+    let firstError: string | undefined
+    for (const url of urls) {
+      try {
+        await chrome.tabs.create({url, active: activate && opened === 0})
+        opened++
+      } catch (error) {
+        firstError ??= errorText(error)
+      }
+    }
+    if (opened === 0 && firstError !== undefined) {
+      setStatus(status, `打开失败：${firstError}`, 'error')
+    } else if (urls.length === 1) {
       setStatus(status, '已打开。', 'ok')
-    } catch (error) {
-      setStatus(status, `打开失败：${errorText(error)}`, 'error')
+    } else {
+      const failed = urls.length - opened
+      setStatus(status, failed
+        ? `已打开 ${opened} 个标签页，另有 ${failed} 个打开失败。`
+        : `已打开 ${opened} 个标签页。`, 'ok')
     }
   }
 
   /**
-   * 双击进入下一层。
+   * 双击非交互区域只作用于该行：进入文件夹，或在前台打开该条目。
    *
-   * 点选与行内按钮有自己的语义，落在它们身上不算「进入」——否则双击「删除」会顺手进去一层。
+   * 修饰键点选、按钮和编辑框保留各自的行为。
    */
   archiveList.addEventListener('dblclick', (event) => {
-    const target = event.target as HTMLElement
-    if (target.closest('input, button, [data-rename-input]')) return
-    const row = target.closest<HTMLElement>('[data-enter-folder]')
-    if (row?.dataset.enterFolder) void navigateTo(row.dataset.enterFolder)
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return
+    const target = event.target
+    if (!(target instanceof Element) || target.closest('input, textarea, button, a, [data-rename-input]')) return
+    const row = target.closest<HTMLElement>('[data-node-id]')
+    const id = row?.dataset.nodeId
+    if (!id) return
+    if (row.hasAttribute('data-enter-folder')) {
+      void navigateTo(id)
+      return
+    }
+    const url = bookmarkUrl(id)
+    if (url) void openBookmarkTabs([url])
   })
 
   archivePath.addEventListener('click', (event) => {
@@ -1072,32 +1088,64 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     const target = event.target
     if (!(target instanceof Element) || target.closest('input, textarea')) return
     const row = target.closest<HTMLElement>('[data-node-id]')
-    const parentId = row?.dataset.parentId
-    if (!row || !parentId || !canWrite() || flags.busy) return
-    event.preventDefault()
+    const nodeId = row?.dataset.nodeId
+    if (!row || !nodeId || flags.busy) return
     const menu = document.createElement('div')
-    for (const after of [false, true]) {
-      const position = after ? '在下方' : '在上方'
-      for (const kind of ['folder', 'gap', 'sep'] as const) {
-        const button = document.createElement('button')
-        button.textContent = position + (kind === 'folder' ? '新建文件夹' : '插入' + SEPARATOR_LABELS[kind])
-        button.onclick = () => {
-          menu.hidePopover()
-          if (!row.isConnected) return
-          const index = Number(row.dataset.siblingIndex) + Number(after)
-          if (kind === 'folder') void newFolder(parentId, index)
-          else void createMarker(kind, parentId, index)
-        }
-        menu.append(button)
+    const inSelection = row.classList.contains('is-picked')
+    const ids = inSelection ? pickedTopLevel() : [nodeId]
+    const appendOpenAction = (label: string, run: () => Promise<void>): void => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = label
+      button.onclick = () => {
+        menu.hidePopover()
+        if (row.isConnected) void run()
+      }
+      menu.append(button)
+    }
+    if (ids.length === 1 && row.hasAttribute('data-enter-folder')) {
+      appendOpenAction('进入', () => navigateTo(nodeId))
+    } else {
+      const openIds = ids.length > 1 ? ids : [nodeId]
+      const urls = openIds.flatMap((id) => {
+        const url = bookmarkUrl(id)
+        return url ? [url] : []
+      })
+      if (urls.length > 0) {
+        appendOpenAction('在后台打开', () => openBookmarkTabs(urls, false))
+        appendOpenAction('打开', () => openBookmarkTabs(urls))
       }
     }
-    const nodeId = row.dataset.nodeId
-    if (nodeId && row.querySelector('[data-delete]')) {
-      const ids = row.classList.contains('is-picked') ? pickedTopLevel() : [nodeId]
-      appendDeleteAction(menu, ids.length, () => {
-        if (row.isConnected) void confirmDelete(ids)
-      })
+
+    const parentId = row.dataset.parentId
+    if (parentId && canWrite()) {
+      if (ids.length === 1) {
+        for (const after of [false, true]) {
+          if (menu.childElementCount > 0) menu.append(document.createElement('hr'))
+          const position = after ? '在下方' : '在上方'
+          for (const kind of ['folder', 'gap', 'sep'] as const) {
+            const button = document.createElement('button')
+            button.textContent = position + (kind === 'folder' ? '新建文件夹' : '插入' + SEPARATOR_LABELS[kind])
+            button.onclick = () => {
+              menu.hidePopover()
+              if (!row.isConnected) return
+              const index = Number(row.dataset.siblingIndex) + Number(after)
+              if (kind === 'folder') void newFolder(parentId, index)
+              else void createMarker(kind, parentId, index)
+            }
+            menu.append(button)
+          }
+        }
+      }
+      if (row.querySelector('[data-delete]')) {
+        if (menu.childElementCount > 0) menu.append(document.createElement('hr'))
+        appendDeleteAction(menu, ids.length, () => {
+          if (row.isConnected) void confirmDelete(ids)
+        })
+      }
     }
+    if (menu.childElementCount === 0) return
+    event.preventDefault()
     showRowMenu(menu, event)
   })
 
@@ -1202,7 +1250,7 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
   /**
    * 本实例里那几个按钮的可用状态。
    *
-   * **与面板那一份分开写**：中间那一列（存过去 / 打开 / 新窗口 / 撤销）属于面板，
+   * **与面板那一份分开写**：中间那一列（收藏 / 打开 / 新窗口 / 撤销）属于面板，
    * 这几个属于本栏。合成一个函数会让两栏的模式切换变成「谁的按钮在谁手里」的猜谜。
    */
   function updateButtons(): void {
