@@ -96,7 +96,6 @@ export const LEFT_FAVORITE_HOST_ID = 'left-favorite-host'
  */
 function archiveColumnMarkup(prefix: string): string {
   return `
-      <div class="row row--compact" id="${prefix}-all-host"></div>
       <div class="box" data-drop-pane="archive">
         <!--
           当前位置与导航按钮都在**列表框里面**的顶部，而且粘住不滚走：
@@ -110,7 +109,7 @@ function archiveColumnMarkup(prefix: string): string {
         <div class="box__top">
           <div class="box__bar">
             <nav class="path" id="${prefix}-path" aria-label="当前所在的收藏夹位置"></nav>
-            <div class="row row--compact">
+            <div class="row row--compact" id="${prefix}-actions">
               <!--
                 「取消选中」在**全部展开左边**，而且只在真的选中了东西时才露面
                 （没有时用 is-slot-hidden 藏起来而不是 display: none——一出现就把右边四个
@@ -124,7 +123,6 @@ function archiveColumnMarkup(prefix: string): string {
                       title="在当前位置插一条分隔线（竖线，给横向排列的书签栏用）">＋ 分隔线</button>
               <button type="button" class="btn btn--ghost btn--sm" id="${prefix}-new-gap-btn"
                       title="在当前位置插一条间隔（横线，给竖向排列的列表用）">＋ 间隔</button>
-              <!-- 它挂在面包屑那一行的右端（在刷新按钮左边），见 makeRefreshButton 附近。 -->
               <button type="button" class="btn btn--ghost btn--icon" id="${prefix}-open-root-btn"
                       title="在浏览器自带的书签管理器里打开这一层"
                       aria-label="在浏览器自带的书签管理器里打开这一层">${OPEN_MANAGER_ICON}</button>
@@ -369,9 +367,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   /**
    * 三块列表的刷新按钮。
    *
-   * 它们都挂在每一栏顶部那一行的右端（左栏挂在 `#window-all-host`、两个收藏夹栏挂在各自
-   * 的 `-all-host`），两栏位置对称。靠 `margin-left: auto` 贴右，所以左边那枚
-   * 「取消选中」出现 / 消失都不会把它顶走。
+   * 窗口栏的刷新按钮单独靠右；两个收藏夹栏的刷新按钮紧跟各自的书签管理器按钮。
    *
    * 两者都**不置灰**（哪怕 `busy`）：这是手动退路，正因为「界面看着不对」才点它。
    * 两者走的是**同一条** `refresh()`：右栏不为「只重读书签树」另写一条路径，
@@ -393,27 +389,15 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
   }
 
 
-  // 刷新按钮靠贴右把自己推到行尾；左栏那行的左端是「取消选中」，两者互不挤动。
-  //
-  // 收藏夹栏那两个按钮包在**同一个组**里：两个 `margin-left: auto` 会把剩余空间**平分**，
-  // 两个按钮就各自被推到左边一截、中间留一大块空白（实测相距 216px）。
-  // 包成一组之后只有最外层那个 `auto` 生效，两个按钮就紧挨着靠在行尾。
-  // 顺序也是刻意的：管理器在左、刷新在右（刷新是「重新看一眼」，放最外面最顺手）。
-  //
-  // 收藏夹栏那两枚都不是面板的：管理器按钮归收藏夹实例，所以这里只往它留出的位置里放东西。
   q<HTMLDivElement>(element, '#window-all-host').append(
     makeRefreshButton('window-refresh-btn', '重新读取当前窗口的标签页')
   )
-  // 右栏那一组（管理器 + 刷新）。左栏的收藏夹档也照摆一组，两栏位置对称——
-  // 左栏那个实例用的是它自己的管理器按钮，刷新按钮也各有一个（它俩读的是各栏那一层）。
-  for (const [pane, prefix, label] of [
-    [archive, 'archive', '重新读取书签树'],
-    [leftArchive, 'left', '重新读取左栏这一层']
+  // 两个收藏夹栏都把刷新放在框内工具栏的末尾，紧跟书签管理器按钮。
+  for (const [actionsId, buttonId, label] of [
+    ['archive-actions', 'archive-refresh-btn', '重新读取书签树'],
+    ['left-archive-actions', 'left-refresh-btn', '重新读取左栏这一层']
   ] as const) {
-    const actions = document.createElement('div')
-    actions.className = 'row row--compact row--push-end'
-    actions.append(pane.openRootButton, makeRefreshButton(`${prefix}-refresh-btn`, label))
-    pane.actionsHost.append(actions)
+    q<HTMLDivElement>(element, `#${actionsId}`).append(makeRefreshButton(buttonId, label))
   }
 
   /**

@@ -11,30 +11,50 @@
   min-height: 0;
 }
 
-/*
- * chip 栏。取代了早期的「默认展示文件夹」下拉框（那只能表达「我常去的一层」，而用户要的是
- * **一键跳过去的小清单**）。`flex-wrap: wrap` 而不是横向滚动：chip 数量由用户决定。
- */
 .favs-bar {
   position: relative;
+}
+
+/* 收藏夹与两个入口保持同一行。空间不足时只滚动 chip 列表，选择器不受裁剪。 */
+.favs-bar__row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2);
-  min-width: 0;
+}
+
+.favs-bar__row > .btn {
+  flex: none;
 }
 
 .favs {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
+  overflow-x: auto;
+}
+
+/* scrollbar-width 不能单独去掉两端的箭头，还会覆盖 Chrome 的滚动条伪元素。 */
+.favs::-webkit-scrollbar {
+  height: 8px;
+}
+
+.favs::-webkit-scrollbar-button {
+  display: none;
+}
+
+.favs::-webkit-scrollbar-thumb {
+  /* 透明上边留出 2px 间距，可见滑块仍是 6px 高。 */
+  border-top: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-muted) 85%, var(--bg)) padding-box;
 }
 
 .favs__empty {
   color: var(--text-muted);
   font-size: var(--text-xs);
+  padding-block: var(--space-1);
+  white-space: nowrap;
 }
 
 /*
@@ -45,6 +65,7 @@
  */
 .chip {
   display: inline-flex;
+  flex: none;
   align-items: center;
   max-width: 220px;
   border: 1px solid var(--border-strong);
@@ -187,24 +208,10 @@
 /*
  * 刷新按钮钉在那一行的**右端**，不紧跟全选框文字（那行文字的长度会变：
  * `已全选 3 个标签页` ↔ `已选 2 / 127 个标签页` → 紧跟就会左右滑）。
- * 只有窗口那一栏要这条规则（它是直接插进那一行的）；两个收藏夹栏的按钮包在 `.row--push-end` 里。
+ * 只有窗口栏用这条规则；收藏夹栏的刷新按钮紧跟书签管理器按钮。
  */
 #window-refresh-btn {
   margin-left: auto;
-}
-
-/*
- * 一行里推到**行尾**的一组东西。
- * 不给每个按钮各写 `margin-left: auto`：flex 会把剩余空间在多个 `auto` 之间**平分**，
- * 两个按钮就各自被推到左边一截、中间留一大块空白（实测相距 216px）。
- */
-.row--push-end {
-  margin-left: auto;
-}
-
-/* 「打开书签管理器」在它那一组里靠左，刷新按钮靠右（见 `makeRefreshButton`）。它现在是纯图标按钮。 */
-#open-root-btn {
-  flex: 0 0 auto;
 }
 
 /* 内联 SVG 图标：字形做图标时各平台画得不一样，所以自己画，尺寸也由自己定。 */
@@ -322,10 +329,8 @@
  * **两栏表头必须一样高**：下面各是一个列表框，两个框的顶边要对齐。内容本身不一样高
  *（左栏两档控件、右栏标题 + chip），实测差 9px，而那 9px 会一直传到下面。
  * 所以给下限而不是写死高度（多出几像素在 36px 这个尺度上看不出来）。
- * 代价：chip 多到换行时那一栏表头会长高、两栏的框又错开——那是「宁可换行也不把标题压死」的另一面。
- *
- * `flex-wrap: wrap` + `align-items: center`（不是 `baseline`）：chip 放不下时整体换到第二行，
- * 而不是把标题压死或把 chip 挤成一小截。
+ * `flex-wrap: wrap` + `align-items: center`：收藏栏可以整体移到标题下方，
+ * 但栏内的 chip 与两个按钮始终同行。
  */
 .col__head {
   display: flex;
@@ -349,7 +354,7 @@
 
 /*
  * chip 栏在表头里的位置。它**不抢宽度**（`flex: 0 1 auto` + `min-width: 0`）：
- * chip 多的时候宁可让它们内部换行，也不要把标题挤到看不见。
+ * chip 多的时候由列表横向滚动，不把标题或两个按钮挤到看不见。
  */
 .favs-host {
   flex: 0 1 auto;
@@ -798,8 +803,6 @@
 
 /*
  * 「扩展程序」推到状态行的右端（整页的右下角）。
- * 单个按钮直接写 `margin-left: auto`；**多个**时才要包一层 `.row--push-end`
- *（flex 会把剩余空间在多个 `auto` 之间平分，两个按钮就各自被推到一半）。
  */
 #extensions-btn {
   margin-left: auto;

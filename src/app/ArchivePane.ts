@@ -96,10 +96,6 @@ export interface ArchivePaneDeps {
 export interface ArchivePane {
   /** 列表（`ul.list`）。拖拽落点的判断以它为准。 */
   readonly list: HTMLUListElement
-  /** 列表上方那一行的容器——面板往里面塞「刷新」按钮（两栏位置对称由面板统一保证）。 */
-  readonly actionsHost: HTMLElement
-  /** 「在书签管理器里打开这一层」那枚按钮，由面板与刷新按钮一起排进上面那一行。 */
-  readonly openRootButton: HTMLButtonElement
   /** 这一层能不能写入（书签树的根不能）。 */
   isWritable(): boolean
   /** 当前站在哪一层（空串 = 还没落到任何一层）。 */
@@ -1229,14 +1225,9 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     expandAllButton.title = hasExpanded ? '把展开的子级都收起来' : '把这一层下面的文件夹全部推开'
     expandAllButton.disabled = flags.busy || (!hasExpanded && expandableCount() === 0)
     // 与它并排的刷新按钮**不置灰**，而它要灰：它依赖「当前站在哪一层」，站得不对时按了没意义。
-    // 用 `disabled` 而不是 `hidden`：hidden 会让它凭空出现 / 消失，而右边那个刷新按钮
-    // 靠 `margin-left: auto` 贴右，位置不会因为它的出现而变——但同行里凭空多一个东西
-    // 看着就像整排跳了一下。
+    // 用 `disabled` 而不是 `hidden`，避免右边的刷新按钮随它出现 / 消失而移动。
     openRootButton.disabled = !viewFolderId
   }
-
-  /** 本栏列表上方那一行的容器（面板往里面塞刷新按钮）。 */
-  const actionsHost = q<HTMLDivElement>(root, id('all-host'))
 
   /** 这一条现在挂在哪一层（见 `ArchivePane.parentOf`）。 */
   function parentOf(nodeId: string): string | undefined {
@@ -1271,8 +1262,6 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
 
   return {
     list: archiveList,
-    actionsHost,
-    openRootButton,
     isWritable: canWrite,
     parentOf,
     dragIdsOf,

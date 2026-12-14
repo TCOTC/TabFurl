@@ -157,17 +157,13 @@ export function createFavoriteBar(
   // 都会指向先出现的那一条。
   const id = (suffix: string): string => `${side === 'left' ? 'left-fav' : 'fav'}-${suffix}`
   element.innerHTML = `
-    <div class="favs" id="${id('list')}" role="list" aria-label="收藏的文件夹"></div>
-    <!--
-      两个**只有图标**的按钮：文案写在 title / aria-label 上。
-      这一行是「常去的那几层」的快捷栏，chip 才是主角；两个带文字的按钮（尤其「＋ 添加收藏…」）
-      加起来能占掉半行，把 chip 挤到看不见——而它们一个是「收藏本栏这一层」、一个是「从书签栏挑」，
-      悬停一下就知道，不值得常驻半行文字。
-    -->
-    <button type="button" class="btn btn--ghost btn--icon" id="${id('add-current')}"
-            title="收藏本栏当前这一层" aria-label="收藏本栏当前这一层">${STAR_ICON}</button>
-    <button type="button" class="btn btn--ghost btn--icon" id="${id('add-pick')}"
-            title="从书签栏里挑一层收藏" aria-label="从书签栏里挑一层收藏">${plusIcon()}</button>
+    <div class="favs-bar__row">
+      <div class="favs" id="${id('list')}" role="list" aria-label="收藏的文件夹"></div>
+      <button type="button" class="btn btn--ghost btn--icon" id="${id('add-current')}"
+              title="收藏本栏当前这一层" aria-label="收藏本栏当前这一层">${STAR_ICON}</button>
+      <button type="button" class="btn btn--ghost btn--icon" id="${id('add-pick')}"
+              title="从书签栏里挑一层收藏" aria-label="从书签栏里挑一层收藏">${plusIcon()}</button>
+    </div>
     <p class="status" id="${id('status')}" hidden></p>
   `
 
@@ -264,8 +260,7 @@ export function createFavoriteBar(
     lastOrder = JSON.stringify(entries.map((entry) => entry.id))
 
     if (entries.length === 0) {
-      // 提示要短：它与两个入口同行，而一栏在窄窗口下只有四百来像素，
-      // 一句话写满就会换行、把整条栏抬高（实测写「…用右边两个入口加一个」时会变成两行）。
+      // 提示和两个入口同行，保持简短，避免空栏也需要横向滚动。
       list.innerHTML = '<span class="favs__empty">还没有收藏。</span>'
       return
     }
