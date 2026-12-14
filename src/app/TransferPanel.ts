@@ -544,6 +544,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
    */
   function applyMode(): void {
     const isArchive = mode === 'archive'
+    if (isArchive) clearWindowPick()
     windowView.hidden = isArchive
     leftArchiveView.hidden = !isArchive
     // 左栏的 chip 栏只在看着收藏夹时露面（看窗口时它没地方可跳）。
@@ -562,7 +563,7 @@ export function createTransferPanel(events: AppEvents): TransferPanel {
     archive.setPickScope(scope)
     leftArchive.setPickScope(scope)
     // 换了一档，那枚共用的胸章与中间那一列的计数都跟着换一套。
-    updateButtons()
+    syncWindowPicks()
   }
 
   // ———————————————— 左栏 ————————————————

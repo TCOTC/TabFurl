@@ -103,6 +103,20 @@ test('prune：丢掉已不存在的键，并重新归约（容器还在、子级
   assert.deepEqual(picks.ids(), [])
 })
 
+test('prune：隐藏的选中项和 Shift 起点不会在重新展开后恢复', () => {
+  const picks = make()
+  picks.click({id: 'b', shift: false, toggle: true})
+  picks.click({id: 'a1', shift: false, toggle: true})
+
+  picks.prune(new Set(['a', 'b']))
+  assert.deepEqual(picks.ids(), ['b'])
+
+  picks.prune(new Set(order))
+  assert.deepEqual(picks.ids(), ['b'])
+  picks.click({id: 'a2', shift: true, toggle: false})
+  assert.deepEqual(picks.ids(), ['a2'])
+})
+
 test('rename：键换了（释放会换 tab id）时选中跟着搬', () => {
   const picks = make()
   picks.click({id: 'a1', shift: false, toggle: true})

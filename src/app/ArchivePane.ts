@@ -541,10 +541,14 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     renderArchivePath()
     /*
      * 下面那几条提前 return 会直接换掉 `innerHTML`，而 `renderArchiveWindow()`（滚动时每帧都会跑）
-     * 只认这个数组。不清时：内容变短 → 浏览器夹紧 `scrollTop` → 派发 `scroll` →
+     * 只认这个数组。不更新时：内容变短 → 浏览器夹紧 `scrollTop` → 派发 `scroll` →
      * 下一帧用**上一层的旧行**把空态盖回去。
      */
-    archiveRows = []
+    archiveRows = viewFolderId ? flattenArchive(archiveChildren, viewFolderId, expandedIds) : []
+    // 按展开后的完整列表清理，而不是按虚拟滚动当前渲染出来的行：滚出视口不算隐藏。
+    const visibleIds = new Set<string>()
+    for (const row of archiveRows) if (row.kind === 'node') visibleIds.add(row.node.id)
+    picks.prune(visibleIds)
     // 「取消选中」只在真选中了东西时露面。放在**开头**：这个函数有好几条提前 return
     //（空文件夹、书签树根），每一条都得把它算一遍，否则从「选中了一批」的层走到空层时它还会留着。
     clearPickButton.classList.toggle('is-slot-hidden', picks.size === 0)
@@ -568,7 +572,6 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
       return
     }
 
-    archiveRows = flattenArchive(archiveChildren, viewFolderId, expandedIds)
     // 编辑中的那一行、或刚存下的文件夹，都可能不在视口里（新建的落在末尾）→ 先滚进来再渲染窗口，
     // 否则 `focusRenameInput()` 抓不到输入框，用户也看不到自己刚建的东西。
     if (renaming) scrollRowIntoView(renaming.id)
@@ -630,12 +633,7 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     }
   }
 
-  /**
-   * 右栏数据到齐后的公共部分：维护「见过的书签 id」并重渲染。
-   *
-   * 打开侧默认一个都不勾，靠这份「见过的」名单实现：没见过的书签一律算排除。
-   * 余下的两个清理是把已经不在这一层的 id 丢掉，不然它们会越涨越大。
-   */
+  /** 收藏夹数据到齐后重建索引、更新展开状态，再按新的可见行重绘。 */
   function applyArchive(folder: BookmarkNode | undefined): void {
     archiveChildren = folder?.children ?? []
 
@@ -657,11 +655,8 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     // 所以补一次：不补的话 `parentOf()` 对它们返回 undefined（搬东西时判「本来就在这一层」要用）。
     for (const child of archiveChildren) parentById.set(child.id, viewFolderId)
 
-    // 展开集只保留还看得见的那些：删掉一个文件夹之后再刷新，它的 id 留在集合里没害处，
-    // 但集合没理由越攒越大。
+    // 保留仍在子树里的展开状态（含被折叠的祖先遮住的文件夹），只剔掉已搬走或删除的 id。
     for (const id of [...expandedIds]) if (!nodeIndex.has(id)) expandedIds.delete(id)
-    // 多选也剔一遍：被搬走 / 被删掉的那几条不该继续亮着（它们已经不在这里了）。
-    for (const id of [...picks.ids()]) if (!nodeIndex.has(id)) picks.delete(id)
 
     /*
      * 刚存下的分组默认展开，而且**连它的祖先一起展开**。
@@ -773,7 +768,7 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
     // 默认浏览器行为之外的东西都不要：拖拽与展开是两种手势，别让行上的拖动把它带走。
     if (expandedIds.has(id)) expandedIds.delete(id)
     else expandedIds.add(id)
-    renderArchive()
+    applyPickChanged()
   }
 
   /**
@@ -805,7 +800,7 @@ export function createArchivePane(deps: ArchivePaneDeps): ArchivePane {
         if (!node.url && (node.children?.length ?? 0) > 0) expandedIds.add(id)
       }
     }
-    renderArchive()
+    applyPickChanged()
   }
 
   /**

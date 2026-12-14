@@ -43,7 +43,7 @@ export interface PickSet {
   delete(id: string): void
   /** 键换了（释放会让 tab id 变）：把选中一起搬过去。 */
   rename(oldId: string, newId: string): void
-  /** 丢掉已经不在名单里的键，并重新归约。 */
+  /** 丢掉已经不在名单里的选中项与 Shift 起点，并重新归约。 */
   prune(alive: ReadonlySet<string>): void
   /**
    * 处理一次点击。`id` 是点到的行（点空白时省略）。
@@ -105,6 +105,7 @@ export function createPickSet(deps: PickSetDeps): PickSet {
     },
     prune(alive) {
       for (const id of [...picked]) if (!alive.has(id)) picked.delete(id)
+      if (anchor !== undefined && !alive.has(anchor)) anchor = undefined
       dropNested()
     },
     click(input) {
